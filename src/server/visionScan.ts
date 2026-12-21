@@ -1,4 +1,4 @@
-import { HP_MODELS } from '../lib/assetCodes.ts';
+import { parseAssetCode } from '../lib/assetCodes.ts';
 import type { EquipmentType } from '../types/inventory.ts';
 
 /**
@@ -15,8 +15,8 @@ const TIMEOUT_MS = Number(process.env.OLLAMA_TIMEOUT_MS) || 180_000;
 export interface VisionScanResult {
   assetNumber: string | null;
   type: EquipmentType | null;
-  brandModel: string | null;
-  confidence: 'high' | 'medium' | 'low';
+  /** False when the number read does not follow a known label format. */
+  confident: boolean;
 }
 
 export type VisionStatus =
@@ -34,10 +34,8 @@ const SCHEMA = {
   properties: {
     asset_number: { type: ['string', 'null'] },
     equipment_type: { type: ['string', 'null'], enum: ['PC', 'ECRAN', 'CASQUE', null] },
-    hp_model: { type: ['string', 'null'] },
-    confidence: { type: 'string', enum: ['high', 'medium', 'low'] },
   },
-  required: ['asset_number', 'equipment_type', 'hp_model', 'confidence'],
+  required: ['asset_number', 'equipment_type'],
 };
 
 const PROMPT = `You read photos of office IT equipment for an inventory app. Answer in JSON.
@@ -48,14 +46,7 @@ asset_number: the inventory sticker number exactly as printed. Formats:
 - Headsets: KPI-<code>-<3 digits>
 The sticker can be tilted, small, or on a silver lid. Never invent digits: use null if unreadable.
 
-equipment_type: PC (laptop or desktop), ECRAN (monitor) or CASQUE (headset), judged from the device shape, or from the sticker prefix if the device is not visible. null if none.
-
-hp_model: best guess among these HP models, or null if unsure:
-PC: ${HP_MODELS.PC.join(', ')}
-ECRAN: ${HP_MODELS.ECRAN.join(', ')}
-CASQUE: ${HP_MODELS.CASQUE.join(', ')}
-
-confidence: high, medium or low.`;
+equipment_type: PC (laptop or desktop), ECRAN (monitor) or CASQUE (headset), judged from the device shape, or from the sticker prefix if the device is not visible. null if none.`;
 
 const TYPES: EquipmentType[] = ['PC', 'ECRAN', 'CASQUE'];
 
@@ -152,13 +143,13 @@ export async function scanWithVision(imageBase64: string): Promise<VisionScanRes
     throw new VisionScanError('Réponse illisible du serveur IA.', 502);
   }
 
-  const assetNumber =
-    typeof raw.asset_number === 'string' && raw.asset_number.trim()
-      ? raw.asset_number.trim().toUpperCase().slice(0, 40)
-      : null;
-  const type = TYPES.includes(raw.equipment_type as EquipmentType) ? (raw.equipment_type as EquipmentType) : null;
-  const brandModel =
-    typeof raw.hp_model === 'string' && raw.hp_model.trim() ? raw.hp_model.trim().slice(0, 80) : null;
-  const confidence = raw.confidence === 'high' || raw.confidence === 'medium' ? raw.confidence : 'low';
-  return { assetNumber, type, brandModel, confidence };
+  const text = (value: unknown): string | null =>
+    typeof value === 'string' && value.trim() && !/^(null|none|n\/a)$/i.test(value.trim()) ? value.trim() : null;
+  const read = text(raw.asset_number)?.toUpperCase().slice(0, 40) ?? null;
+  // Same clean-up as the built-in OCR (KPI-ECRK-227 → KPI-ECRN-227…).
+  const parsed = read ? parseAssetCode(read) : null;
+  const assetNumber = parsed?.assetNumber ?? read;
+  const rawType = text(raw.equipment_type);
+  const type = TYPES.includes(rawType as EquipmentType) ? (rawType as EquipmentType) : (parsed?.type ?? null);
+  return { assetNumber, type, confident: Boolean(parsed) };
 }

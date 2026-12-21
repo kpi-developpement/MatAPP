@@ -4,8 +4,7 @@ import { apiFetch, parseResponse } from './http.ts';
 export interface VisionScanResult {
   assetNumber: string | null;
   type: EquipmentType | null;
-  brandModel: string | null;
-  confidence: 'high' | 'medium' | 'low';
+  confident: boolean;
 }
 
 /** Whether the local AI (Ollama) is configured and its model installed. */
@@ -19,9 +18,9 @@ export async function fetchVisionEnabled(): Promise<boolean> {
   }
 }
 
-/** Sends the photo (downscaled to 1280 px to keep local inference fast) for AI reading. */
+/** Sends the photo (downscaled to 896 px to keep local inference fast) for AI reading. */
 export async function scanPhotoWithAi(photo: HTMLCanvasElement): Promise<VisionScanResult> {
-  const scale = Math.min(1, 1280 / Math.max(photo.width, photo.height));
+  const scale = Math.min(1, 896 / Math.max(photo.width, photo.height));
   const canvas = document.createElement('canvas');
   canvas.width = Math.round(photo.width * scale);
   canvas.height = Math.round(photo.height * scale);

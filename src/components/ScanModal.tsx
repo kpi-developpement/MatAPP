@@ -118,6 +118,8 @@ export function ScanModal({ equipment, defaultFloor, onClose, onSave }: ScanModa
         if (result.code.type) setType(result.code.type);
       } else if (!region) {
         setAutoDetected(false);
+        // Built-in OCR found nothing: let the local AI try (free, ~1 min).
+        if (aiEnabledRef.current) void runAiScanRef.current();
       } else {
         setError('Rien de lisible dans cette zone. Encadrez l’étiquette de plus près ou saisissez le numéro.');
       }
@@ -140,6 +142,7 @@ export function ScanModal({ equipment, defaultFloor, onClose, onSave }: ScanModa
     setFloorNumber(defaultFloor);
     setDetectedBox(null);
     setAiNote(null);
+    setAiBusy(false);
     setStep('Préparation de la photo…');
     setPhase('scanning');
     try {
@@ -155,7 +158,7 @@ export function ScanModal({ equipment, defaultFloor, onClose, onSave }: ScanModa
 
   const openCamera = () => cameraInput.current?.click();
 
-  // AI reading (local Ollama model): only on demand, it takes a few seconds of server CPU.
+  // AI reading (local Ollama model, free): on demand, or by itself when the OCR finds nothing.
   const runAiScan = async () => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -164,24 +167,28 @@ export function ScanModal({ equipment, defaultFloor, onClose, onSave }: ScanModa
     setAiNote(null);
     try {
       const result = await scanPhotoWithAi(canvas);
+      if (canvasRef.current !== canvas) return; // another photo was taken meanwhile
       if (result.assetNumber) {
         setAssetNumber(result.assetNumber);
         setAutoDetected(true);
-        setGuessed(result.confidence !== 'high');
+        setGuessed(!result.confident);
       }
       if (result.type) setType(result.type);
-      if (result.brandModel) setBrandModel(result.brandModel);
       setAiNote(
         result.assetNumber
-          ? `IA : ${result.assetNumber}${result.type ? ` · ${EQUIPMENT_TYPE_LABELS[result.type]}` : ''}${result.brandModel ? ` · ${result.brandModel}` : ''}${result.confidence !== 'high' ? ' (à vérifier)' : ''}`
+          ? `IA : ${result.assetNumber}${result.type ? ` · ${EQUIPMENT_TYPE_LABELS[result.type]}` : ''}${result.confident ? '' : ' (à vérifier)'}`
           : 'L’IA n’a pas trouvé de numéro lisible sur cette photo.',
       );
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Lecture IA impossible.');
+      if (canvasRef.current === canvas) setError(err instanceof Error ? err.message : 'Lecture IA impossible.');
     } finally {
-      setAiBusy(false);
+      if (canvasRef.current === canvas) setAiBusy(false);
     }
   };
+  const runAiScanRef = useRef(runAiScan);
+  runAiScanRef.current = runAiScan;
+  const aiEnabledRef = useRef(false);
+  aiEnabledRef.current = aiEnabled;
 
   /* ---- Manual framing: drag a rectangle over the label ---- */
   const pointerToFraction = (e: ReactPointerEvent) => {
