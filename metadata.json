@@ -1,0 +1,6 @@
+{
+  "name": "ParcIT — Gestion du Parc Informatique",
+  "description": "Application web et mobile de suivi du parc informatique sur 6 étages : compteurs PC, écrans et casques par statut (production, stock, panne, nouveaux), postes libres/occupés et affectation par agent.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
