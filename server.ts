@@ -1,6 +1,7 @@
 import 'dotenv/config';
 import crypto from 'crypto';
 import express from 'express';
+import { ensureVisionModel, getVisionStatus, scanWithVision, VisionScanError } from './src/server/visionScan.ts';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import {
@@ -105,6 +106,34 @@ async function bootstrapDatabase(): Promise<void> {
 async function startServer() {
   const app = express();
   app.set('trust proxy', 'loopback');
+  // AI photo reading with a local Ollama model (optional: needs OLLAMA_URL).
+  // Registered before the global JSON parser: photos exceed its 1 MB limit.
+  app.get('/api/scan/vision', requireAuth, async (_req, res) => {
+    res.json(await getVisionStatus());
+  });
+  app.post(
+    '/api/scan/vision',
+    requireAuth,
+    express.json({ limit: '8mb' }),
+    async (req: AuthRequest, res) => {
+      const image = typeof req.body?.image === 'string' ? req.body.image : '';
+      if (!image || !/^[A-Za-z0-9+/=]+$/.test(image)) {
+        res.status(400).json({ error: 'Photo manquante ou invalide.' });
+        return;
+      }
+      try {
+        res.json(await scanWithVision(image));
+      } catch (error) {
+        if (error instanceof VisionScanError) {
+          res.status(error.status).json({ error: error.message });
+        } else {
+          console.error('[vision]', error);
+          res.status(500).json({ error: 'Erreur lors de la lecture IA.' });
+        }
+      }
+    },
+  );
+
   app.use(express.json({ limit: '1mb' }));
 
   /* ---------- Authentication ---------- */
@@ -517,6 +546,7 @@ async function startServer() {
   app.listen(port, '0.0.0.0', () => {
     console.log(`ParcIT server listening on http://0.0.0.0:${port}`);
   });
+  void ensureVisionModel();
 }
 
 startServer().catch((error) => {

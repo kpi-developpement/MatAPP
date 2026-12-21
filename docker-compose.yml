@@ -17,6 +17,18 @@ services:
       retries: 10
     restart: unless-stopped
 
+  # IA locale pour lire les photos (gratuit, sans cle API). Le modele est
+  # telecharge automatiquement au 1er demarrage de l'app (~3 Go, une fois).
+  matapp-ollama:
+    image: ollama/ollama:latest
+    container_name: matapp-ollama
+    # Pas de port publie : l'app le joint via le reseau Docker (matapp-ollama:11434)
+    volumes:
+      - matapp_ollama:/root/.ollama
+    environment:
+      - OLLAMA_KEEP_ALIVE=10m
+    restart: unless-stopped
+
   matapp-app:
     build: .
     container_name: matapp-app
@@ -37,6 +49,9 @@ services:
       - SESSION_SECRET=${SESSION_SECRET:-}
       # true = remplir une base vide avec des donnees de demo
       - SEED_DEMO_DATA=${SEED_DEMO_DATA:-false}
+      # Lecture IA des photos (Ollama). Mettre OLLAMA_URL= (vide) pour la desactiver.
+      - OLLAMA_URL=${OLLAMA_URL-http://matapp-ollama:11434}
+      - OLLAMA_MODEL=${OLLAMA_MODEL:-qwen2.5vl:3b}
     ports:
       # 0.0.0.0 explicite : accessible depuis le reseau (pas seulement localhost)
       - "0.0.0.0:2763:2763"
@@ -44,3 +59,4 @@ services:
 
 volumes:
   matapp_pgdata:
+  matapp_ollama:

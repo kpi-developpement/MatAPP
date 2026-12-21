@@ -7,6 +7,7 @@ import {
   Loader2,
   RotateCcw,
   ScanLine,
+  Sparkles,
   TriangleAlert,
 } from 'lucide-react';
 import { ModalShell } from './EntityModals.tsx';
@@ -25,6 +26,7 @@ import {
 } from '../types/inventory.ts';
 import { validateEquipmentInput } from '../utils/inventoryStats.ts';
 import type { EquipmentPayload } from '../services/inventoryApi.ts';
+import { fetchVisionEnabled, scanPhotoWithAi } from '../services/visionApi.ts';
 
 interface ScanModalProps {
   equipment: EquipmentItem[];
@@ -72,12 +74,16 @@ export function ScanModal({ equipment, defaultFloor, onClose, onSave }: ScanModa
   const [floorNumber, setFloorNumber] = useState(defaultFloor);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [aiEnabled, setAiEnabled] = useState(false);
+  const [aiBusy, setAiBusy] = useState(false);
+  const [aiNote, setAiNote] = useState<string | null>(null);
 
   const existing = findExisting(equipment, assetNumber);
 
   // Warm up the OCR engine while the user takes the photo.
   useEffect(() => {
     void getOcrWorker().catch(() => undefined);
+    void fetchVisionEnabled().then(setAiEnabled);
   }, []);
 
   // Known item: show what the inventory already holds for it.
@@ -133,6 +139,7 @@ export function ScanModal({ equipment, defaultFloor, onClose, onSave }: ScanModa
     setStatus('PRODUCTION');
     setFloorNumber(defaultFloor);
     setDetectedBox(null);
+    setAiNote(null);
     setStep('Préparation de la photo…');
     setPhase('scanning');
     try {
@@ -147,6 +154,34 @@ export function ScanModal({ equipment, defaultFloor, onClose, onSave }: ScanModa
   };
 
   const openCamera = () => cameraInput.current?.click();
+
+  // AI reading (local Ollama model): only on demand, it takes a few seconds of server CPU.
+  const runAiScan = async () => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    setAiBusy(true);
+    setError(null);
+    setAiNote(null);
+    try {
+      const result = await scanPhotoWithAi(canvas);
+      if (result.assetNumber) {
+        setAssetNumber(result.assetNumber);
+        setAutoDetected(true);
+        setGuessed(result.confidence !== 'high');
+      }
+      if (result.type) setType(result.type);
+      if (result.brandModel) setBrandModel(result.brandModel);
+      setAiNote(
+        result.assetNumber
+          ? `IA : ${result.assetNumber}${result.type ? ` · ${EQUIPMENT_TYPE_LABELS[result.type]}` : ''}${result.brandModel ? ` · ${result.brandModel}` : ''}${result.confidence !== 'high' ? ' (à vérifier)' : ''}`
+          : 'L’IA n’a pas trouvé de numéro lisible sur cette photo.',
+      );
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Lecture IA impossible.');
+    } finally {
+      setAiBusy(false);
+    }
+  };
 
   /* ---- Manual framing: drag a rectangle over the label ---- */
   const pointerToFraction = (e: ReactPointerEvent) => {
@@ -332,6 +367,23 @@ export function ScanModal({ equipment, defaultFloor, onClose, onSave }: ScanModa
               <Crop className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
               Numéro mal lu ? Encadrez l’étiquette avec le doigt pour la relire.
             </p>
+            {aiEnabled && (
+              <button
+                type="button"
+                onClick={() => void runAiScan()}
+                className="btn-secondary w-full border-violet-200 text-violet-700 hover:bg-violet-50"
+                disabled={phase === 'scanning' || aiBusy}
+                title="Analyse la photo avec l’IA locale (numéro, catégorie et modèle HP)."
+              >
+                {aiBusy ? <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" /> : <Sparkles className="w-4 h-4" aria-hidden="true" />}
+                {aiBusy ? 'Analyse IA en cours (peut prendre 1 min)…' : 'Analyser avec l’IA'}
+              </button>
+            )}
+            {aiNote && (
+              <p role="status" className="text-xs text-violet-700 bg-violet-50 border border-violet-100 rounded-lg px-2.5 py-1.5">
+                {aiNote}
+              </p>
+            )}
             <button type="button" onClick={openCamera} className="btn-secondary w-full" disabled={phase === 'scanning'}>
               <RotateCcw className="w-4 h-4" aria-hidden="true" />
               Reprendre la photo
