@@ -36,7 +36,8 @@ services:
       - ADMIN_PASSWORD=${ADMIN_PASSWORD:-}
       - SESSION_SECRET=${SESSION_SECRET:-}
     ports:
-      - "2763:2763"
+      # 0.0.0.0 explicite : accessible depuis le reseau (pas seulement localhost)
+      - "0.0.0.0:2763:2763"
     restart: unless-stopped
 
 volumes:
