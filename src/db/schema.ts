@@ -8,12 +8,12 @@ import {
   timestamp,
 } from 'drizzle-orm/pg-core';
 
-// App operator accounts authenticated via Firebase Auth
-export const users = pgTable('users', {
+// Local operator accounts (username + scrypt password hash)
+export const accounts = pgTable('accounts', {
   id: serial('id').primaryKey(),
-  uid: text('uid').notNull().unique(),
-  email: text('email').notNull(),
+  username: text('username').notNull().unique(),
   displayName: text('display_name').notNull().default(''),
+  passwordHash: text('password_hash').notNull(),
   createdAt: timestamp('created_at').defaultNow(),
 });
 

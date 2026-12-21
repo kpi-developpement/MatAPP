@@ -1,9 +1,25 @@
 import 'dotenv/config';
+import crypto from 'crypto';
 import express from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { requireAuth, type AuthRequest } from './src/middleware/auth.ts';
 import {
+  burnPasswordCheck,
+  clearLoginFailures,
+  clearSessionCookie,
+  hashPassword,
+  loadAccount,
+  loginBlockedFor,
+  publicAccount,
+  recordLoginFailure,
+  requireAuth,
+  setSessionCookie,
+  verifyPassword,
+  type AuthRequest,
+} from './src/middleware/auth.ts';
+import {
+  countAccounts,
+  createAccount,
   createAgentRecord,
   createEquipmentRecord,
   createWorkstationRecord,
@@ -11,8 +27,10 @@ import {
   deleteEquipmentRecord,
   deleteWorkstationRecord,
   ensureInitialSeed,
+  ensureSchema,
+  findAccountByUsername,
   getFullInventory,
-  getOrCreateOperator,
+  updateAccountPassword,
   updateAgentRecord,
   updateEquipmentRecord,
   updateWorkstationRecord,
@@ -26,18 +44,132 @@ import {
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
+const MIN_PASSWORD_LENGTH = 8;
+
+/**
+ * Creates the tables, the first admin account (from ADMIN_USERNAME /
+ * ADMIN_PASSWORD) and the demo inventory. Retries while the database starts.
+ */
+async function bootstrapDatabase(): Promise<void> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await ensureSchema();
+      break;
+    } catch (error) {
+      if (attempt >= 30) throw error;
+      console.log(`[db] Base indisponible, nouvel essai (${attempt}/30)…`);
+      await new Promise((r) => setTimeout(r, 2000));
+    }
+  }
+
+  if ((await countAccounts()) === 0) {
+    const username = (process.env.ADMIN_USERNAME || 'admin').trim().toLowerCase();
+    let password = process.env.ADMIN_PASSWORD || '';
+    if (password.length < MIN_PASSWORD_LENGTH) {
+      password = crypto.randomBytes(9).toString('base64url');
+      console.warn(
+        `[auth] ADMIN_PASSWORD absent ou trop court (min ${MIN_PASSWORD_LENGTH}). Mot de passe généré pour "${username}" : ${password}`,
+      );
+    }
+    await createAccount({
+      username,
+      displayName: 'Administrateur',
+      passwordHash: await hashPassword(password),
+    });
+    console.log(`[auth] Compte administrateur "${username}" créé.`);
+  }
+
+  await ensureInitialSeed();
+}
+
 async function startServer() {
   const app = express();
+  app.set('trust proxy', 'loopback');
   app.use(express.json({ limit: '1mb' }));
 
-  // Protected API routes (Firebase Auth + Cloud SQL PostgreSQL)
-  app.get('/api/inventory', requireAuth, async (req: AuthRequest, res) => {
+  /* ---------- Authentication ---------- */
+
+  app.post('/api/auth/login', async (req, res) => {
     try {
-      const uid = req.user!.uid;
-      const email = req.user!.email ?? '';
-      const displayName = req.user!.name ?? '';
-      await getOrCreateOperator(uid, email, displayName);
-      await ensureInitialSeed();
+      const blockedMinutes = loginBlockedFor(req);
+      if (blockedMinutes > 0) {
+        res.status(429).json({
+          error: `Trop de tentatives. Réessayez dans ${blockedMinutes} min.`,
+        });
+        return;
+      }
+      const username = String(req.body?.username ?? '').trim().toLowerCase();
+      const password = String(req.body?.password ?? '');
+      if (!username || !password) {
+        res.status(400).json({ error: 'Saisissez votre identifiant et votre mot de passe.' });
+        return;
+      }
+      const account = await findAccountByUsername(username);
+      const ok = account
+        ? await verifyPassword(password, account.passwordHash)
+        : await burnPasswordCheck(password);
+      if (!account || !ok) {
+        recordLoginFailure(req);
+        res.status(401).json({ error: 'Identifiant ou mot de passe incorrect.' });
+        return;
+      }
+      clearLoginFailures(req);
+      setSessionCookie(req, res, account);
+      res.json(publicAccount(account));
+    } catch (error) {
+      console.error('Login failed:', error);
+      res.status(500).json({ error: 'Connexion impossible pour le moment.' });
+    }
+  });
+
+  app.post('/api/auth/logout', (req, res) => {
+    clearSessionCookie(req, res);
+    res.status(204).send();
+  });
+
+  app.get('/api/auth/me', async (req, res) => {
+    try {
+      const account = await loadAccount(req);
+      if (!account) {
+        res.status(401).json({ error: 'Non connecté.' });
+        return;
+      }
+      res.json(publicAccount(account));
+    } catch (error) {
+      console.error('Session lookup failed:', error);
+      res.status(500).json({ error: 'Erreur lors de la vérification de la session.' });
+    }
+  });
+
+  app.post('/api/auth/password', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const account = req.account!;
+      const currentPassword = String(req.body?.currentPassword ?? '');
+      const newPassword = String(req.body?.newPassword ?? '');
+      if (!(await verifyPassword(currentPassword, account.passwordHash))) {
+        res.status(400).json({ error: 'Le mot de passe actuel est incorrect.' });
+        return;
+      }
+      if (newPassword.length < MIN_PASSWORD_LENGTH) {
+        res.status(400).json({
+          error: `Le nouveau mot de passe doit contenir au moins ${MIN_PASSWORD_LENGTH} caractères.`,
+        });
+        return;
+      }
+      const passwordHash = await hashPassword(newPassword);
+      await updateAccountPassword(account.id, passwordHash);
+      setSessionCookie(req, res, { ...account, passwordHash });
+      res.status(204).send();
+    } catch (error) {
+      console.error('Password change failed:', error);
+      res.status(500).json({ error: 'Impossible de changer le mot de passe.' });
+    }
+  });
+
+  /* ---------- Protected inventory API ---------- */
+
+  app.get('/api/inventory', requireAuth, async (_req: AuthRequest, res) => {
+    try {
       const snapshot = await getFullInventory();
       res.json(snapshot);
     } catch (error: unknown) {
@@ -359,10 +491,15 @@ async function startServer() {
     });
   }
 
+  await bootstrapDatabase();
+
   const port = Number(process.env.PORT) || 2763;
   app.listen(port, '0.0.0.0', () => {
     console.log(`ParcIT server listening on http://0.0.0.0:${port}`);
   });
 }
 
-startServer();
+startServer().catch((error) => {
+  console.error('Démarrage impossible :', error);
+  process.exit(1);
+});

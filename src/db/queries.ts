@@ -1,6 +1,6 @@
 import { asc, eq } from 'drizzle-orm';
-import { db } from './index.ts';
-import { agents, equipment, users, workstations } from './schema.ts';
+import { db, pool } from './index.ts';
+import { accounts, agents, equipment, workstations } from './schema.ts';
 import { buildSeedInventory } from '../data/seedInventory.ts';
 import type {
   Agent,
@@ -27,24 +27,100 @@ function sanitizeDbError(context: string, error: unknown): never {
   });
 }
 
-export async function getOrCreateOperator(
-  uid: string,
-  email: string,
-  displayName: string,
-) {
-  try {
-    const result = await db
-      .insert(users)
-      .values({ uid, email, displayName })
-      .onConflictDoUpdate({
-        target: users.uid,
-        set: { email, displayName },
-      })
-      .returning();
-    return result[0];
-  } catch (error) {
-    sanitizeDbError('Operator upsert failed', error);
-  }
+/* ---------- Schema bootstrap ---------- */
+
+// Idempotent: creates the tables on a fresh database and leaves existing
+// ones untouched, so the app works with or without docker/db/init.sql.
+const SCHEMA_SQL = `
+CREATE TABLE IF NOT EXISTS "accounts" (
+  "id" serial PRIMARY KEY NOT NULL,
+  "username" text NOT NULL,
+  "display_name" text DEFAULT '' NOT NULL,
+  "password_hash" text NOT NULL,
+  "created_at" timestamp DEFAULT now(),
+  CONSTRAINT "accounts_username_unique" UNIQUE("username")
+);
+CREATE TABLE IF NOT EXISTS "agents" (
+  "id" serial PRIMARY KEY NOT NULL,
+  "matricule" text NOT NULL,
+  "full_name" text NOT NULL,
+  "department" text NOT NULL,
+  "email" text DEFAULT '' NOT NULL,
+  "phone" text DEFAULT '' NOT NULL,
+  "floor_number" integer NOT NULL,
+  "created_at" timestamp DEFAULT now(),
+  CONSTRAINT "agents_matricule_unique" UNIQUE("matricule")
+);
+CREATE TABLE IF NOT EXISTS "workstations" (
+  "id" serial PRIMARY KEY NOT NULL,
+  "floor_number" integer NOT NULL,
+  "code" text NOT NULL,
+  "zone" text NOT NULL,
+  "is_occupied" boolean DEFAULT false NOT NULL,
+  "agent_id" integer REFERENCES "agents"("id") ON DELETE SET NULL,
+  "notes" text DEFAULT '' NOT NULL,
+  "created_at" timestamp DEFAULT now(),
+  CONSTRAINT "workstations_code_unique" UNIQUE("code")
+);
+CREATE TABLE IF NOT EXISTS "equipment" (
+  "id" serial PRIMARY KEY NOT NULL,
+  "asset_number" text NOT NULL,
+  "serial_number" text DEFAULT '' NOT NULL,
+  "type" text NOT NULL,
+  "status" text NOT NULL,
+  "brand_model" text NOT NULL,
+  "floor_number" integer NOT NULL,
+  "workstation_id" integer REFERENCES "workstations"("id") ON DELETE SET NULL,
+  "agent_id" integer REFERENCES "agents"("id") ON DELETE SET NULL,
+  "notes" text DEFAULT '' NOT NULL,
+  "updated_at" timestamp DEFAULT now(),
+  CONSTRAINT "equipment_asset_number_unique" UNIQUE("asset_number")
+);
+`;
+
+export async function ensureSchema(): Promise<void> {
+  await pool.query(SCHEMA_SQL);
+}
+
+/* ---------- Accounts ---------- */
+
+export type AccountRow = typeof accounts.$inferSelect;
+
+export async function countAccounts(): Promise<number> {
+  const rows = await db.select({ id: accounts.id }).from(accounts);
+  return rows.length;
+}
+
+export async function findAccountByUsername(
+  username: string,
+): Promise<AccountRow | undefined> {
+  const rows = await db
+    .select()
+    .from(accounts)
+    .where(eq(accounts.username, username))
+    .limit(1);
+  return rows[0];
+}
+
+export async function findAccountById(id: number): Promise<AccountRow | undefined> {
+  const rows = await db.select().from(accounts).where(eq(accounts.id, id)).limit(1);
+  return rows[0];
+}
+
+export async function createAccount(input: {
+  username: string;
+  displayName: string;
+  passwordHash: string;
+}): Promise<AccountRow> {
+  const rows = await db.insert(accounts).values(input).returning();
+  return rows[0];
+}
+
+export async function updateAccountPassword(
+  id: number,
+  passwordHash: string,
+): Promise<void> {
+  await db.update(accounts).set({ passwordHash }).where(eq(accounts.id, id));
 }
 
 export async function ensureInitialSeed(): Promise<void> {

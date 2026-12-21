@@ -876,3 +876,107 @@ export function ConfirmDeleteModal({
     </ModalShell>
   );
 }
+
+interface ChangePasswordModalProps {
+  onClose: () => void;
+  onSubmit: (currentPassword: string, newPassword: string) => Promise<void>;
+}
+
+export function ChangePasswordModal({ onClose, onSubmit }: ChangePasswordModalProps) {
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const handleSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!currentPassword || !newPassword) {
+      setError('Remplissez tous les champs.');
+      return;
+    }
+    if (newPassword.length < 8) {
+      setError('Le nouveau mot de passe doit contenir au moins 8 caractères.');
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setError('Les deux nouveaux mots de passe ne correspondent pas.');
+      return;
+    }
+    setSaving(true);
+    setError(null);
+    try {
+      await onSubmit(currentPassword, newPassword);
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Impossible de changer le mot de passe.');
+      setSaving(false);
+    }
+  };
+
+  return (
+    <ModalShell
+      title="Changer le mot de passe"
+      subtitle="Au moins 8 caractères."
+      onClose={onClose}
+      size="sm"
+    >
+      <form onSubmit={handleSubmit} className="space-y-4" noValidate>
+        {error && (
+          <div
+            role="alert"
+            className="p-3 rounded-xl border border-rose-200 bg-rose-50 text-xs text-rose-700 animate-fade-in"
+          >
+            {error}
+          </div>
+        )}
+        <div>
+          <label htmlFor="pw-current" className="field-label">
+            Mot de passe actuel
+          </label>
+          <input
+            id="pw-current"
+            type="password"
+            autoComplete="current-password"
+            value={currentPassword}
+            onChange={(e) => setCurrentPassword(e.target.value)}
+            className="input"
+          />
+        </div>
+        <div>
+          <label htmlFor="pw-new" className="field-label">
+            Nouveau mot de passe
+          </label>
+          <input
+            id="pw-new"
+            type="password"
+            autoComplete="new-password"
+            value={newPassword}
+            onChange={(e) => setNewPassword(e.target.value)}
+            className="input"
+          />
+        </div>
+        <div>
+          <label htmlFor="pw-confirm" className="field-label">
+            Confirmer le nouveau mot de passe
+          </label>
+          <input
+            id="pw-confirm"
+            type="password"
+            autoComplete="new-password"
+            value={confirmPassword}
+            onChange={(e) => setConfirmPassword(e.target.value)}
+            className="input"
+          />
+        </div>
+        <div className="pt-4 mt-1 border-t border-slate-100 flex items-center justify-end gap-2.5">
+          <button type="button" onClick={onClose} className="btn-secondary min-h-[44px] px-4">
+            Annuler
+          </button>
+          <button type="submit" disabled={saving} className="btn-primary min-h-[44px] px-5">
+            {saving ? 'Enregistrement…' : 'Changer'}
+          </button>
+        </div>
+      </form>
+    </ModalShell>
+  );
+}

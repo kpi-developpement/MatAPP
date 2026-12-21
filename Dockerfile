@@ -2,8 +2,8 @@
 FROM node:22-alpine AS build
 WORKDIR /app
 
-COPY package.json ./
-RUN npm install --no-audit --no-fund
+COPY package.json package-lock.json ./
+RUN npm ci --no-audit --no-fund
 
 COPY . .
 RUN npm run build
@@ -17,7 +17,7 @@ ENV PORT=2763
 
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
-COPY package.json server.ts tsconfig.json firebase-applet-config.json ./
+COPY package.json server.ts tsconfig.json ./
 COPY src ./src
 
 EXPOSE 2763

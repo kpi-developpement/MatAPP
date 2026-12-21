@@ -1,18 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
   Building2,
   Keyboard,
+  KeyRound,
   LayoutGrid,
-  LogIn,
   LogOut,
   Monitor,
   Plus,
   RefreshCw,
   Users,
 } from 'lucide-react';
-import { auth, logOut, signInWithGoogle } from './lib/firebase.ts';
-import { buildSeedInventory } from './data/seedInventory.ts';
 import {
   FLOOR_NUMBERS,
   type Agent,
@@ -42,6 +39,14 @@ import {
   type EquipmentPayload,
   type WorkstationPayload,
 } from './services/inventoryApi.ts';
+import {
+  changePassword,
+  fetchCurrentUser,
+  login,
+  logout,
+  type SessionUser,
+} from './services/authApi.ts';
+import { SESSION_EXPIRED_EVENT } from './services/http.ts';
 import { AuthGate } from './components/AuthGate.tsx';
 import { FloorOverviewPanel } from './components/FloorOverviewPanel.tsx';
 import { EquipmentTable } from './components/EquipmentTable.tsx';
@@ -49,6 +54,7 @@ import { WorkstationsView } from './components/WorkstationsView.tsx';
 import { AgentsView } from './components/AgentsView.tsx';
 import {
   AgentModal,
+  ChangePasswordModal,
   ConfirmDeleteModal,
   EquipmentModal,
   WorkstationModal,
@@ -85,21 +91,19 @@ function readStored<T>(key: string, fallback: T, valid: (v: unknown) => boolean)
   }
 }
 
-function isAutostartRequested(): boolean {
-  if (typeof window === 'undefined') return false;
-  return new URLSearchParams(window.location.search).get('autostart') === '1';
-}
+const EMPTY_INVENTORY: InventorySnapshot = {
+  equipment: [],
+  workstations: [],
+  agents: [],
+};
 
 export default function App() {
-  const [user, setUser] = useState<User | null>(null);
+  const [user, setUser] = useState<SessionUser | null>(null);
   const [authReady, setAuthReady] = useState(false);
-  const [demoMode, setDemoMode] = useState<boolean>(() => isAutostartRequested());
-  const [authLoading, setAuthLoading] = useState(false);
-  const [authError, setAuthError] = useState<string | null>(null);
+  const [authNotice, setAuthNotice] = useState<string | null>(null);
+  const [passwordModalOpen, setPasswordModalOpen] = useState(false);
 
-  const [inventory, setInventory] = useState<InventorySnapshot>(() =>
-    buildSeedInventory(),
-  );
+  const [inventory, setInventory] = useState<InventorySnapshot>(EMPTY_INVENTORY);
   const [dataLoading, setDataLoading] = useState(false);
   const [dataError, setDataError] = useState<string | null>(null);
 
@@ -175,40 +179,67 @@ export default function App() {
     }
   }, []);
 
+  // Restore an existing session on load
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, (firebaseUser) => {
-      setUser(firebaseUser);
-      setAuthReady(true);
-      if (firebaseUser) {
-        setDemoMode(false);
-        void loadRemoteInventory();
-      }
-    });
-    return () => unsubscribe();
+    let cancelled = false;
+    fetchCurrentUser()
+      .then((current) => {
+        if (cancelled) return;
+        setUser(current);
+        if (current) void loadRemoteInventory();
+      })
+      .catch(() => {
+        if (!cancelled) setUser(null);
+      })
+      .finally(() => {
+        if (!cancelled) setAuthReady(true);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [loadRemoteInventory]);
 
-  const handleGoogleSignIn = async () => {
-    setAuthLoading(true);
-    setAuthError(null);
-    try {
-      await signInWithGoogle();
-    } catch (err: unknown) {
-      setAuthError(
-        err instanceof Error
-          ? err.message
-          : 'La connexion Google a échoué. Veuillez réessayer.',
-      );
-    } finally {
-      setAuthLoading(false);
-    }
+  const resetSessionState = useCallback(() => {
+    setUser(null);
+    setInventory(EMPTY_INVENTORY);
+    setEquipmentModal({ open: false, item: null });
+    setWorkstationModal({ open: false, item: null });
+    setAgentModal({ open: false, item: null });
+    setDeleteTarget(null);
+    setPasswordModalOpen(false);
+    setDataError(null);
+  }, []);
+
+  // Any 401 from the API (expired session) brings the user back to the login page
+  useEffect(() => {
+    const onExpired = () => {
+      resetSessionState();
+      setAuthNotice('Votre session a expiré. Veuillez vous reconnecter.');
+    };
+    window.addEventListener(SESSION_EXPIRED_EVENT, onExpired);
+    return () => window.removeEventListener(SESSION_EXPIRED_EVENT, onExpired);
+  }, [resetSessionState]);
+
+  const handleLogin = async (username: string, password: string) => {
+    const current = await login(username, password);
+    setAuthNotice(null);
+    setUser(current);
+    void loadRemoteInventory();
   };
 
   const handleSignOut = async () => {
-    if (user) {
-      await logOut();
+    try {
+      await logout();
+    } finally {
+      resetSessionState();
+      setAuthNotice(null);
     }
-    setDemoMode(false);
-    setInventory(buildSeedInventory());
+  };
+
+  const handleChangePassword = async (currentPassword: string, newPassword: string) => {
+    await changePassword(currentPassword, newPassword);
+    setPasswordModalOpen(false);
+    notify('Mot de passe modifié.');
   };
 
   const buildingSummary = useMemo(
@@ -251,57 +282,19 @@ export default function App() {
 
   const defaultFloorForForm = selectedFloor === 'ALL' ? 1 : selectedFloor;
 
-  // CRUD Handlers (live PostgreSQL when signed in, deterministic state in Demo mode)
+  // CRUD handlers (PostgreSQL through the authenticated API)
   const handleSaveEquipment = async (payload: EquipmentPayload) => {
     setSaving(true);
     try {
-      if (user) {
-        if (equipmentModal.item) {
-          const updated = await apiUpdateEquipment(equipmentModal.item.id, payload);
-          setInventory((prev) => ({
-            ...prev,
-            equipment: prev.equipment.map((e) => (e.id === updated.id ? updated : e)),
-          }));
-        } else {
-          const created = await apiCreateEquipment(payload);
-          setInventory((prev) => ({
-            ...prev,
-            equipment: [created, ...prev.equipment],
-          }));
-        }
+      if (equipmentModal.item) {
+        const updated = await apiUpdateEquipment(equipmentModal.item.id, payload);
+        setInventory((prev) => ({
+          ...prev,
+          equipment: prev.equipment.map((e) => (e.id === updated.id ? updated : e)),
+        }));
       } else {
-        // Demo preview local update with duplicate check
-        const duplicate = inventory.equipment.find(
-          (e) =>
-            e.assetNumber.toUpperCase() === payload.assetNumber.toUpperCase() &&
-            e.id !== equipmentModal.item?.id,
-        );
-        if (duplicate) {
-          throw new Error('Ce numéro d’inventaire existe déjà.');
-        }
-        if (equipmentModal.item) {
-          const updated: EquipmentItem = {
-            ...equipmentModal.item,
-            ...payload,
-            updatedAt: new Date().toISOString(),
-          };
-          setInventory((prev) => ({
-            ...prev,
-            equipment: prev.equipment.map((e) => (e.id === updated.id ? updated : e)),
-          }));
-        } else {
-          const nextId =
-            Math.max(0, ...inventory.equipment.map((e) => e.id)) + 1;
-          const created: EquipmentItem = {
-            id: nextId,
-            ...payload,
-            updatedAt: new Date().toISOString(),
-          };
-          setInventory((prev) => ({
-            ...prev,
-            equipment: [created, ...prev.equipment],
-          }));
-        }
+        const created = await apiCreateEquipment(payload);
+        setInventory((prev) => ({ ...prev, equipment: [created, ...prev.equipment] }));
       }
       notify(
         equipmentModal.item
@@ -317,54 +310,15 @@ export default function App() {
   const handleSaveWorkstation = async (payload: WorkstationPayload) => {
     setSaving(true);
     try {
-      if (user) {
-        if (workstationModal.item) {
-          const updated = await apiUpdateWorkstation(
-            workstationModal.item.id,
-            payload,
-          );
-          setInventory((prev) => ({
-            ...prev,
-            workstations: prev.workstations.map((w) =>
-              w.id === updated.id ? updated : w,
-            ),
-          }));
-        } else {
-          const created = await apiCreateWorkstation(payload);
-          setInventory((prev) => ({
-            ...prev,
-            workstations: [...prev.workstations, created],
-          }));
-        }
+      if (workstationModal.item) {
+        const updated = await apiUpdateWorkstation(workstationModal.item.id, payload);
+        setInventory((prev) => ({
+          ...prev,
+          workstations: prev.workstations.map((w) => (w.id === updated.id ? updated : w)),
+        }));
       } else {
-        const duplicate = inventory.workstations.find(
-          (w) =>
-            w.code.toUpperCase() === payload.code.toUpperCase() &&
-            w.id !== workstationModal.item?.id,
-        );
-        if (duplicate) {
-          throw new Error('Ce code poste existe déjà.');
-        }
-        if (workstationModal.item) {
-          const updated: Workstation = {
-            ...workstationModal.item,
-            ...payload,
-          };
-          setInventory((prev) => ({
-            ...prev,
-            workstations: prev.workstations.map((w) =>
-              w.id === updated.id ? updated : w,
-            ),
-          }));
-        } else {
-          const nextId =
-            Math.max(0, ...inventory.workstations.map((w) => w.id)) + 1;
-          const created: Workstation = { id: nextId, ...payload };
-          setInventory((prev) => ({
-            ...prev,
-            workstations: [...prev.workstations, created],
-          }));
-        }
+        const created = await apiCreateWorkstation(payload);
+        setInventory((prev) => ({ ...prev, workstations: [...prev.workstations, created] }));
       }
       notify(
         workstationModal.item
@@ -386,79 +340,37 @@ export default function App() {
       agentId: !ws.isOccupied ? ws.agentId : null,
       notes: ws.notes,
     };
-    if (user) {
-      try {
-        const updated = await apiUpdateWorkstation(ws.id, nextPayload);
-        setInventory((prev) => ({
-          ...prev,
-          workstations: prev.workstations.map((w) =>
-            w.id === updated.id ? updated : w,
-          ),
-        }));
-      } catch (err: unknown) {
-        notify(
-          err instanceof Error
-            ? err.message
-            : 'Erreur lors de la mise à jour du poste.',
-          'error',
-        );
-        return;
-      }
-    } else {
+    try {
+      const updated = await apiUpdateWorkstation(ws.id, nextPayload);
       setInventory((prev) => ({
         ...prev,
-        workstations: prev.workstations.map((w) =>
-          w.id === ws.id ? { ...w, ...nextPayload } : w,
-        ),
+        workstations: prev.workstations.map((w) => (w.id === updated.id ? updated : w)),
       }));
+      notify(
+        nextPayload.isOccupied
+          ? `Poste ${ws.code} marqué occupé.`
+          : `Poste ${ws.code} libéré.`,
+      );
+    } catch (err: unknown) {
+      notify(
+        err instanceof Error ? err.message : 'Erreur lors de la mise à jour du poste.',
+        'error',
+      );
     }
-    notify(
-      nextPayload.isOccupied
-        ? `Poste ${ws.code} marqué occupé.`
-        : `Poste ${ws.code} libéré.`,
-    );
   };
 
   const handleSaveAgent = async (payload: AgentPayload) => {
     setSaving(true);
     try {
-      if (user) {
-        if (agentModal.item) {
-          const updated = await apiUpdateAgent(agentModal.item.id, payload);
-          setInventory((prev) => ({
-            ...prev,
-            agents: prev.agents.map((a) => (a.id === updated.id ? updated : a)),
-          }));
-        } else {
-          const created = await apiCreateAgent(payload);
-          setInventory((prev) => ({
-            ...prev,
-            agents: [created, ...prev.agents],
-          }));
-        }
+      if (agentModal.item) {
+        const updated = await apiUpdateAgent(agentModal.item.id, payload);
+        setInventory((prev) => ({
+          ...prev,
+          agents: prev.agents.map((a) => (a.id === updated.id ? updated : a)),
+        }));
       } else {
-        const duplicate = inventory.agents.find(
-          (a) =>
-            a.matricule.toUpperCase() === payload.matricule.toUpperCase() &&
-            a.id !== agentModal.item?.id,
-        );
-        if (duplicate) {
-          throw new Error('Ce matricule existe déjà.');
-        }
-        if (agentModal.item) {
-          const updated: Agent = { ...agentModal.item, ...payload };
-          setInventory((prev) => ({
-            ...prev,
-            agents: prev.agents.map((a) => (a.id === updated.id ? updated : a)),
-          }));
-        } else {
-          const nextId = Math.max(0, ...inventory.agents.map((a) => a.id)) + 1;
-          const created: Agent = { id: nextId, ...payload };
-          setInventory((prev) => ({
-            ...prev,
-            agents: [created, ...prev.agents],
-          }));
-        }
+        const created = await apiCreateAgent(payload);
+        setInventory((prev) => ({ ...prev, agents: [created, ...prev.agents] }));
       }
       notify(
         agentModal.item
@@ -476,33 +388,27 @@ export default function App() {
     setSaving(true);
     try {
       if (deleteTarget.kind === 'equipment') {
-        if (user) await apiDeleteEquipment(deleteTarget.item.id);
+        await apiDeleteEquipment(deleteTarget.item.id);
         setInventory((prev) => ({
           ...prev,
           equipment: prev.equipment.filter((e) => e.id !== deleteTarget.item.id),
         }));
       } else if (deleteTarget.kind === 'workstation') {
-        if (user) await apiDeleteWorkstation(deleteTarget.item.id);
+        await apiDeleteWorkstation(deleteTarget.item.id);
         setInventory((prev) => ({
           ...prev,
-          workstations: prev.workstations.filter(
-            (w) => w.id !== deleteTarget.item.id,
-          ),
+          workstations: prev.workstations.filter((w) => w.id !== deleteTarget.item.id),
           equipment: prev.equipment.map((e) =>
-            e.workstationId === deleteTarget.item.id
-              ? { ...e, workstationId: null }
-              : e,
+            e.workstationId === deleteTarget.item.id ? { ...e, workstationId: null } : e,
           ),
         }));
       } else {
-        if (user) await apiDeleteAgent(deleteTarget.item.id);
+        await apiDeleteAgent(deleteTarget.item.id);
         setInventory((prev) => ({
           ...prev,
           agents: prev.agents.filter((a) => a.id !== deleteTarget.item.id),
           workstations: prev.workstations.map((w) =>
-            w.agentId === deleteTarget.item.id
-              ? { ...w, agentId: null, isOccupied: false }
-              : w,
+            w.agentId === deleteTarget.item.id ? { ...w, agentId: null, isOccupied: false } : w,
           ),
           equipment: prev.equipment.map((e) =>
             e.agentId === deleteTarget.item.id ? { ...e, agentId: null } : e,
@@ -518,10 +424,7 @@ export default function App() {
       );
       setDeleteTarget(null);
     } catch (err: unknown) {
-      notify(
-        err instanceof Error ? err.message : 'Erreur lors de la suppression.',
-        'error',
-      );
+      notify(err instanceof Error ? err.message : 'Erreur lors de la suppression.', 'error');
     } finally {
       setSaving(false);
     }
@@ -545,8 +448,12 @@ export default function App() {
         : 'Ajouter matériel';
 
   const anyModalOpen =
-    equipmentModal.open || workstationModal.open || agentModal.open || deleteTarget !== null;
-  const inApp = Boolean(user) || demoMode;
+    equipmentModal.open ||
+    workstationModal.open ||
+    agentModal.open ||
+    deleteTarget !== null ||
+    passwordModalOpen;
+  const inApp = Boolean(user);
 
   // Keyboard shortcuts: N = new, / = search, 0 = global, 1-6 = floors, I/P/A = tabs
   useEffect(() => {
@@ -590,7 +497,7 @@ export default function App() {
     });
   };
 
-  if (!authReady && !demoMode) {
+  if (!authReady) {
     return (
       <div className="min-h-screen auth-bg relative flex items-center justify-center p-6">
         <div className="relative flex flex-col items-center gap-4 animate-fade-in">
@@ -603,15 +510,8 @@ export default function App() {
     );
   }
 
-  if (!user && !demoMode) {
-    return (
-      <AuthGate
-        onGoogleSignIn={handleGoogleSignIn}
-        onEnterDemo={() => setDemoMode(true)}
-        loading={authLoading}
-        error={authError}
-      />
-    );
+  if (!user) {
+    return <AuthGate onLogin={handleLogin} notice={authNotice} />;
   }
 
   const floorLabel =
@@ -641,7 +541,7 @@ export default function App() {
           <div className="leading-tight">
             <span className="block text-base font-bold font-display tracking-tight text-white">ParcIT</span>
             <span className="block text-[11px] text-slate-400">
-              {user ? 'Données en direct' : 'Mode démo'}
+              Données en direct
             </span>
           </div>
         </div>
@@ -738,34 +638,33 @@ export default function App() {
         </div>
 
         <div className="p-3 border-t border-white/10">
-          {user ? (
-            <div className="flex items-center gap-2.5 px-1.5">
-              <Avatar name={user.displayName || user.email || 'Utilisateur'} size="sm" />
-              <div className="min-w-0 flex-1">
-                <p className="text-xs font-medium text-white truncate">{user.displayName || 'Connecté'}</p>
-                <p className="text-[11px] text-slate-400 truncate">{user.email}</p>
-              </div>
-              <button
-                type="button"
-                onClick={handleSignOut}
-                aria-label="Déconnexion"
-                title="Déconnexion"
-                className="w-9 h-9 rounded-lg inline-flex items-center justify-center text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer transition-colors"
-              >
-                <LogOut className="w-4 h-4" aria-hidden="true" />
-              </button>
+          <div className="flex items-center gap-2.5 px-1.5">
+            <Avatar name={user.displayName || user.username} size="sm" />
+            <div className="min-w-0 flex-1">
+              <p className="text-xs font-medium text-white truncate">
+                {user.displayName || user.username}
+              </p>
+              <p className="text-[11px] text-slate-400 truncate">@{user.username}</p>
             </div>
-          ) : (
             <button
               type="button"
-              onClick={handleGoogleSignIn}
-              disabled={authLoading}
-              className="btn w-full bg-white/10 text-white hover:bg-white/15 border border-white/10"
+              onClick={() => setPasswordModalOpen(true)}
+              aria-label="Changer le mot de passe"
+              title="Changer le mot de passe"
+              className="w-9 h-9 rounded-lg inline-flex items-center justify-center text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer transition-colors"
             >
-              <LogIn className="w-4 h-4" aria-hidden="true" />
-              <span>Connexion Google</span>
+              <KeyRound className="w-4 h-4" aria-hidden="true" />
             </button>
-          )}
+            <button
+              type="button"
+              onClick={() => void handleSignOut()}
+              aria-label="Déconnexion"
+              title="Déconnexion"
+              className="w-9 h-9 rounded-lg inline-flex items-center justify-center text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer transition-colors"
+            >
+              <LogOut className="w-4 h-4" aria-hidden="true" />
+            </button>
+          </div>
         </div>
       </aside>
 
@@ -789,23 +688,25 @@ export default function App() {
             </div>
 
             <div className="flex items-center gap-2 shrink-0">
-              {!user && (
-                <span className="hidden md:inline-flex badge bg-amber-50 text-amber-700 ring-amber-600/25">
-                  Mode démo
-                </span>
-              )}
-              {user && (
-                <button
-                  type="button"
-                  onClick={() => void loadRemoteInventory()}
-                  disabled={dataLoading}
-                  aria-label="Actualiser les données"
-                  title="Actualiser"
-                  className="btn-icon"
-                >
-                  <RefreshCw className={`w-4 h-4 ${dataLoading ? 'animate-spin' : ''}`} aria-hidden="true" />
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={() => setPasswordModalOpen(true)}
+                aria-label="Changer le mot de passe"
+                title="Changer le mot de passe"
+                className="btn-icon lg:hidden"
+              >
+                <KeyRound className="w-4 h-4" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                onClick={() => void loadRemoteInventory()}
+                disabled={dataLoading}
+                aria-label="Actualiser les données"
+                title="Actualiser"
+                className="btn-icon"
+              >
+                <RefreshCw className={`w-4 h-4 ${dataLoading ? 'animate-spin' : ''}`} aria-hidden="true" />
+              </button>
               <button
                 type="button"
                 onClick={handlePrimaryAction}
@@ -855,15 +756,13 @@ export default function App() {
             >
               <span>{dataError}</span>
               <div className="flex items-center gap-3 shrink-0">
-                {user && (
-                  <button
-                    type="button"
-                    onClick={() => void loadRemoteInventory()}
-                    className="text-xs font-semibold underline cursor-pointer"
-                  >
-                    Réessayer
-                  </button>
-                )}
+                <button
+                  type="button"
+                  onClick={() => void loadRemoteInventory()}
+                  className="text-xs font-semibold underline cursor-pointer"
+                >
+                  Réessayer
+                </button>
                 <button
                   type="button"
                   onClick={() => setDataError(null)}
@@ -983,23 +882,11 @@ export default function App() {
 
         <button
           type="button"
-          onClick={() => {
-            if (user) void handleSignOut();
-            else void handleGoogleSignIn();
-          }}
+          onClick={() => void handleSignOut()}
           className="h-[52px] mx-0.5 rounded-xl flex flex-col items-center justify-center gap-0.5 text-slate-400 cursor-pointer"
         >
-          {user ? (
-            <>
-              <LogOut className="w-5 h-5" aria-hidden="true" />
-              <span className="text-[11px] font-medium">Sortir</span>
-            </>
-          ) : (
-            <>
-              <LogIn className="w-5 h-5" aria-hidden="true" />
-              <span className="text-[11px] font-medium">Connexion</span>
-            </>
-          )}
+          <LogOut className="w-5 h-5" aria-hidden="true" />
+          <span className="text-[11px] font-medium">Sortir</span>
         </button>
       </nav>
 
@@ -1050,6 +937,13 @@ export default function App() {
           deleting={saving}
           onCancel={() => setDeleteTarget(null)}
           onConfirm={handleConfirmDelete}
+        />
+      )}
+
+      {passwordModalOpen && (
+        <ChangePasswordModal
+          onClose={() => setPasswordModalOpen(false)}
+          onSubmit={handleChangePassword}
         />
       )}
 
