@@ -55,8 +55,8 @@ const DEFAULT_ADMIN_PASSWORD = 'Admin@2763';
 
 /**
  * Creates the tables, the session secret, the first admin account
- * (ADMIN_USERNAME / ADMIN_PASSWORD, or the defaults above) and the demo
- * inventory. Retries while the database starts.
+ * (ADMIN_USERNAME / ADMIN_PASSWORD, or the defaults above) and, only when
+ * SEED_DEMO_DATA=true, the demo inventory. Retries while the database starts.
  */
 async function bootstrapDatabase(): Promise<void> {
   for (let attempt = 1; ; attempt++) {
@@ -96,7 +96,10 @@ async function bootstrapDatabase(): Promise<void> {
     );
   }
 
-  await ensureInitialSeed();
+  // Demo data is opt-in: the inventory starts empty unless SEED_DEMO_DATA=true.
+  if (process.env.SEED_DEMO_DATA === 'true') {
+    await ensureInitialSeed();
+  }
 }
 
 async function startServer() {

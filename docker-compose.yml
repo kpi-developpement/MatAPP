@@ -35,6 +35,8 @@ services:
       - ADMIN_USERNAME=${ADMIN_USERNAME:-}
       - ADMIN_PASSWORD=${ADMIN_PASSWORD:-}
       - SESSION_SECRET=${SESSION_SECRET:-}
+      # true = remplir une base vide avec des donnees de demo
+      - SEED_DEMO_DATA=${SEED_DEMO_DATA:-false}
     ports:
       # 0.0.0.0 explicite : accessible depuis le reseau (pas seulement localhost)
       - "0.0.0.0:2763:2763"

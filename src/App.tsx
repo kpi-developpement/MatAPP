@@ -516,12 +516,10 @@ export default function App() {
 
   const floorLabel =
     selectedFloor === 'ALL' ? 'Vue globale' : `Étage ${selectedFloor}`;
-  const floorSubtitle =
-    selectedFloor === 'ALL'
-      ? `${buildingSummary.totalEquipment} équipements · ${buildingSummary.occupiedPostes}/${buildingSummary.totalPostes} postes occupés`
-      : activeFloorStats
-        ? `${activeFloorStats.totalEquipment} équipements · ${activeFloorStats.occupiedPostes}/${activeFloorStats.totalPostes} postes occupés`
-        : '';
+  const subtitleStats = selectedFloor === 'ALL' ? buildingSummary : activeFloorStats;
+  const floorSubtitle = subtitleStats
+    ? `${subtitleStats.totalEquipment} équipement${subtitleStats.totalEquipment > 1 ? 's' : ''} · ${subtitleStats.occupiedPostes}/${subtitleStats.totalPostes} poste${subtitleStats.totalPostes > 1 ? 's' : ''} occupé${subtitleStats.occupiedPostes > 1 ? 's' : ''}`
+    : '';
 
   return (
     <div className="min-h-screen text-slate-900 flex">
