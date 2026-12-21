@@ -7,7 +7,7 @@
     "dev": "tsx server.ts",
     "build": "vite build",
     "start": "tsx server.ts",
-    "preview": "vite preview",
+    "preview": "vite preview --port 2763",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit"
   },

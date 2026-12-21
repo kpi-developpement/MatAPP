@@ -1,5 +1,5 @@
-import { useState, type FormEvent } from 'react';
-import { X } from 'lucide-react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { Trash2, X } from 'lucide-react';
 import {
   EQUIPMENT_STATUSES,
   EQUIPMENT_STATUS_LABELS,
@@ -25,26 +25,92 @@ import type {
 
 interface ModalShellProps {
   title: string;
+  subtitle?: string;
   onClose: () => void;
   children: React.ReactNode;
+  size?: 'md' | 'sm';
 }
 
-function ModalShell({ title, onClose, children }: ModalShellProps) {
+function ModalShell({ title, subtitle, onClose, children, size = 'md' }: ModalShellProps) {
+  const panelRef = useRef<HTMLDivElement>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
+  useEffect(() => {
+    const previouslyFocused = document.activeElement as HTMLElement | null;
+    const panel = panelRef.current;
+    // Focus the first field on desktop (or the panel on touch devices,
+    // so the on-screen keyboard doesn't pop up uninvited).
+    const coarse = window.matchMedia?.('(pointer: coarse)').matches;
+    const first = coarse
+      ? panel?.querySelector<HTMLElement>('[data-autofocus]')
+      : panel?.querySelector<HTMLElement>('input, select, textarea, [data-autofocus]');
+    (first ?? panel)?.focus();
+
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        onCloseRef.current();
+        return;
+      }
+      if (e.key === 'Tab' && panel) {
+        const focusables = panel.querySelectorAll<HTMLElement>(
+          'button:not([disabled]), input, select, textarea, [tabindex]:not([tabindex="-1"])',
+        );
+        if (focusables.length === 0) return;
+        const firstEl = focusables[0];
+        const lastEl = focusables[focusables.length - 1];
+        if (e.shiftKey && document.activeElement === firstEl) {
+          e.preventDefault();
+          lastEl.focus();
+        } else if (!e.shiftKey && document.activeElement === lastEl) {
+          e.preventDefault();
+          firstEl.focus();
+        }
+      }
+    };
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('keydown', onKey);
+      document.body.style.overflow = prevOverflow;
+      previouslyFocused?.focus?.();
+    };
+  }, []);
+
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/50 backdrop-blur-xs p-0 sm:p-4"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-label={title}
     >
-      <div className="w-full sm:max-w-lg bg-white border border-slate-200 rounded-t-2xl sm:rounded-xl max-h-[90vh] flex flex-col overflow-hidden">
-        <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-3">
-          <h2 className="text-base font-semibold text-slate-900">{title}</h2>
+      <div
+        className="absolute inset-0 bg-slate-950/50 backdrop-blur-sm animate-fade-in"
+        onClick={onClose}
+        aria-hidden="true"
+      />
+      <div
+        ref={panelRef}
+        tabIndex={-1}
+        className={`relative w-full ${
+          size === 'sm' ? 'sm:max-w-md' : 'sm:max-w-lg'
+        } bg-white rounded-t-3xl sm:rounded-2xl max-h-[92vh] flex flex-col overflow-hidden shadow-[0_30px_80px_-20px_rgb(15_23_42/0.45)] ring-1 ring-slate-900/5 animate-sheet-up sm:animate-pop-in focus:outline-none`}
+      >
+        <div className="sm:hidden mx-auto mt-2.5 h-1.5 w-10 rounded-full bg-slate-200" aria-hidden="true" />
+        <div className="px-5 pt-4 pb-3.5 border-b border-slate-100 flex items-start justify-between gap-3">
+          <div>
+            <h2 className="text-base font-semibold text-slate-900">{title}</h2>
+            {subtitle && <p className="text-xs text-slate-500 mt-0.5">{subtitle}</p>}
+          </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="Fermer la fenêtre"
-            className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 cursor-pointer"
+            title="Fermer (Échap)"
+            className="btn-icon -mr-1.5 -mt-1"
           >
             <X className="w-4 h-4" aria-hidden="true" />
           </button>
@@ -133,13 +199,14 @@ export function EquipmentModal({
   return (
     <ModalShell
       title={initial ? `Modifier ${initial.assetNumber}` : 'Ajouter un matériel'}
+      subtitle="Les champs marqués * sont obligatoires."
       onClose={onClose}
     >
       <form onSubmit={handleSubmit} className="space-y-4" noValidate>
         {error && (
           <div
             role="alert"
-            className="p-3 rounded-lg border border-red-200 bg-red-50 text-xs text-red-700"
+            className="p-3 rounded-xl border border-rose-200 bg-rose-50 text-xs text-rose-700 animate-fade-in"
           >
             {error}
           </div>
@@ -149,7 +216,7 @@ export function EquipmentModal({
           <div>
             <label
               htmlFor="eq-asset-number"
-              className="block text-xs font-medium text-slate-700 mb-1"
+              className="field-label"
             >
               Numéro d’inventaire *
             </label>
@@ -159,14 +226,14 @@ export function EquipmentModal({
               value={assetNumber}
               onChange={(e) => setAssetNumber(e.target.value)}
               placeholder="ex: PC-E1-099"
-              className="w-full min-h-[40px] px-3 py-2 text-sm font-mono border border-slate-300 rounded-lg text-slate-900 focus:outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-600/15"
+              className="input font-mono"
             />
           </div>
 
           <div>
             <label
               htmlFor="eq-serial"
-              className="block text-xs font-medium text-slate-700 mb-1"
+              className="field-label"
             >
               Numéro de série
             </label>
@@ -176,7 +243,7 @@ export function EquipmentModal({
               value={serialNumber}
               onChange={(e) => setSerialNumber(e.target.value)}
               placeholder="ex: SN1PC2048"
-              className="w-full min-h-[40px] px-3 py-2 text-sm font-mono border border-slate-300 rounded-lg text-slate-900 focus:outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-600/15"
+              className="input font-mono"
             />
           </div>
         </div>
@@ -185,7 +252,7 @@ export function EquipmentModal({
           <div>
             <label
               htmlFor="eq-type"
-              className="block text-xs font-medium text-slate-700 mb-1"
+              className="field-label"
             >
               Catégorie *
             </label>
@@ -193,7 +260,7 @@ export function EquipmentModal({
               id="eq-type"
               value={type}
               onChange={(e) => setType(e.target.value as EquipmentType)}
-              className="w-full min-h-[40px] px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white text-slate-900 focus:outline-none focus:border-blue-600"
+              className="input"
             >
               {EQUIPMENT_TYPES.map((t) => (
                 <option key={t} value={t}>
@@ -206,7 +273,7 @@ export function EquipmentModal({
           <div>
             <label
               htmlFor="eq-status"
-              className="block text-xs font-medium text-slate-700 mb-1"
+              className="field-label"
             >
               Statut *
             </label>
@@ -214,7 +281,7 @@ export function EquipmentModal({
               id="eq-status"
               value={status}
               onChange={(e) => setStatus(e.target.value as EquipmentStatus)}
-              className="w-full min-h-[40px] px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white text-slate-900 focus:outline-none focus:border-blue-600"
+              className="input"
             >
               {EQUIPMENT_STATUSES.map((s) => (
                 <option key={s} value={s}>
@@ -227,7 +294,7 @@ export function EquipmentModal({
           <div>
             <label
               htmlFor="eq-floor"
-              className="block text-xs font-medium text-slate-700 mb-1"
+              className="field-label"
             >
               Étage *
             </label>
@@ -238,7 +305,7 @@ export function EquipmentModal({
                 setFloorNumber(Number(e.target.value));
                 setWorkstationId('');
               }}
-              className="w-full min-h-[40px] px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white text-slate-900 focus:outline-none focus:border-blue-600"
+              className="input"
             >
               {FLOOR_NUMBERS.map((f) => (
                 <option key={f} value={f}>
@@ -252,7 +319,7 @@ export function EquipmentModal({
         <div>
           <label
             htmlFor="eq-model"
-            className="block text-xs font-medium text-slate-700 mb-1"
+            className="field-label"
           >
             Marque &amp; Modèle *
           </label>
@@ -262,7 +329,7 @@ export function EquipmentModal({
             value={brandModel}
             onChange={(e) => setBrandModel(e.target.value)}
             placeholder="ex: Dell OptiPlex 7010"
-            className="w-full min-h-[40px] px-3 py-2 text-sm border border-slate-300 rounded-lg text-slate-900 focus:outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-600/15"
+            className="input"
           />
         </div>
 
@@ -270,7 +337,7 @@ export function EquipmentModal({
           <div>
             <label
               htmlFor="eq-agent"
-              className="block text-xs font-medium text-slate-700 mb-1"
+              className="field-label"
             >
               Agent affecté
             </label>
@@ -278,7 +345,7 @@ export function EquipmentModal({
               id="eq-agent"
               value={agentId}
               onChange={(e) => setAgentId(e.target.value)}
-              className="w-full min-h-[40px] px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white text-slate-900 focus:outline-none focus:border-blue-600"
+              className="input"
             >
               <option value="">Non affecté</option>
               {agents.map((a) => (
@@ -292,7 +359,7 @@ export function EquipmentModal({
           <div>
             <label
               htmlFor="eq-ws"
-              className="block text-xs font-medium text-slate-700 mb-1"
+              className="field-label"
             >
               Poste (Étage {floorNumber})
             </label>
@@ -300,7 +367,7 @@ export function EquipmentModal({
               id="eq-ws"
               value={workstationId}
               onChange={(e) => setWorkstationId(e.target.value)}
-              className="w-full min-h-[40px] px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white text-slate-900 focus:outline-none focus:border-blue-600"
+              className="input"
             >
               <option value="">Aucun poste</option>
               {floorWorkstations.map((w) => (
@@ -315,7 +382,7 @@ export function EquipmentModal({
         <div>
           <label
             htmlFor="eq-notes"
-            className="block text-xs font-medium text-slate-700 mb-1"
+            className="field-label"
           >
             Remarques
           </label>
@@ -325,24 +392,24 @@ export function EquipmentModal({
             value={notes}
             onChange={(e) => setNotes(e.target.value)}
             placeholder="ex: Affectation suite à remplacement"
-            className="w-full min-h-[40px] px-3 py-2 text-sm border border-slate-300 rounded-lg text-slate-900 focus:outline-none focus:border-blue-600"
+            className="input"
           />
         </div>
 
-        <div className="pt-2 flex items-center justify-end gap-2.5">
+        <div className="pt-4 mt-1 border-t border-slate-100 flex items-center justify-end gap-2.5">
           <button
             type="button"
             onClick={onClose}
-            className="min-h-[42px] px-4 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-sm font-medium text-slate-700 cursor-pointer"
+            className="btn-secondary min-h-[44px] px-4"
           >
             Annuler
           </button>
           <button
             type="submit"
             disabled={saving}
-            className="min-h-[42px] px-4 py-2 rounded-lg bg-blue-700 hover:bg-blue-800 disabled:opacity-60 text-sm font-medium text-white cursor-pointer"
+            className="btn-primary min-h-[44px] px-5"
           >
-            {saving ? 'Enregistrement...' : 'Enregistrer'}
+            {saving ? 'Enregistrement…' : initial ? 'Enregistrer' : 'Ajouter'}
           </button>
         </div>
       </form>
@@ -408,13 +475,14 @@ export function WorkstationModal({
   return (
     <ModalShell
       title={initial ? `Modifier poste ${initial.code}` : 'Ajouter un poste'}
+      subtitle="Les champs marqués * sont obligatoires."
       onClose={onClose}
     >
       <form onSubmit={handleSubmit} className="space-y-4" noValidate>
         {error && (
           <div
             role="alert"
-            className="p-3 rounded-lg border border-red-200 bg-red-50 text-xs text-red-700"
+            className="p-3 rounded-xl border border-rose-200 bg-rose-50 text-xs text-rose-700 animate-fade-in"
           >
             {error}
           </div>
@@ -424,7 +492,7 @@ export function WorkstationModal({
           <div>
             <label
               htmlFor="ws-code"
-              className="block text-xs font-medium text-slate-700 mb-1"
+              className="field-label"
             >
               Code poste *
             </label>
@@ -434,14 +502,14 @@ export function WorkstationModal({
               value={code}
               onChange={(e) => setCode(e.target.value)}
               placeholder="ex: E1-P11"
-              className="w-full min-h-[40px] px-3 py-2 text-sm font-mono border border-slate-300 rounded-lg text-slate-900 focus:outline-none focus:border-blue-600"
+              className="input font-mono"
             />
           </div>
 
           <div>
             <label
               htmlFor="ws-floor"
-              className="block text-xs font-medium text-slate-700 mb-1"
+              className="field-label"
             >
               Étage *
             </label>
@@ -449,7 +517,7 @@ export function WorkstationModal({
               id="ws-floor"
               value={floorNumber}
               onChange={(e) => setFloorNumber(Number(e.target.value))}
-              className="w-full min-h-[40px] px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white text-slate-900 focus:outline-none focus:border-blue-600"
+              className="input"
             >
               {FLOOR_NUMBERS.map((f) => (
                 <option key={f} value={f}>
@@ -464,7 +532,7 @@ export function WorkstationModal({
           <div>
             <label
               htmlFor="ws-zone"
-              className="block text-xs font-medium text-slate-700 mb-1"
+              className="field-label"
             >
               Zone *
             </label>
@@ -474,14 +542,14 @@ export function WorkstationModal({
               value={zone}
               onChange={(e) => setZone(e.target.value)}
               placeholder="ex: Zone A"
-              className="w-full min-h-[40px] px-3 py-2 text-sm border border-slate-300 rounded-lg text-slate-900 focus:outline-none focus:border-blue-600"
+              className="input"
             />
           </div>
 
           <div>
             <label
               htmlFor="ws-state"
-              className="block text-xs font-medium text-slate-700 mb-1"
+              className="field-label"
             >
               État du poste
             </label>
@@ -493,7 +561,7 @@ export function WorkstationModal({
                 setIsOccupied(occ);
                 if (!occ) setAgentId('');
               }}
-              className="w-full min-h-[40px] px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white text-slate-900 focus:outline-none focus:border-blue-600"
+              className="input"
             >
               <option value="FREE">Libre</option>
               <option value="OCCUPIED">Occupé</option>
@@ -505,7 +573,7 @@ export function WorkstationModal({
           <div>
             <label
               htmlFor="ws-agent"
-              className="block text-xs font-medium text-slate-700 mb-1"
+              className="field-label"
             >
               Agent installé sur ce poste
             </label>
@@ -513,7 +581,7 @@ export function WorkstationModal({
               id="ws-agent"
               value={agentId}
               onChange={(e) => setAgentId(e.target.value)}
-              className="w-full min-h-[40px] px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white text-slate-900 focus:outline-none focus:border-blue-600"
+              className="input"
             >
               <option value="">Occupé sans agent nommé</option>
               {agents.map((a) => (
@@ -528,7 +596,7 @@ export function WorkstationModal({
         <div>
           <label
             htmlFor="ws-notes"
-            className="block text-xs font-medium text-slate-700 mb-1"
+            className="field-label"
           >
             Remarques
           </label>
@@ -538,24 +606,24 @@ export function WorkstationModal({
             value={notes}
             onChange={(e) => setNotes(e.target.value)}
             placeholder="ex: Double écran prêt"
-            className="w-full min-h-[40px] px-3 py-2 text-sm border border-slate-300 rounded-lg text-slate-900 focus:outline-none focus:border-blue-600"
+            className="input"
           />
         </div>
 
-        <div className="pt-2 flex items-center justify-end gap-2.5">
+        <div className="pt-4 mt-1 border-t border-slate-100 flex items-center justify-end gap-2.5">
           <button
             type="button"
             onClick={onClose}
-            className="min-h-[42px] px-4 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-sm font-medium text-slate-700 cursor-pointer"
+            className="btn-secondary min-h-[44px] px-4"
           >
             Annuler
           </button>
           <button
             type="submit"
             disabled={saving}
-            className="min-h-[42px] px-4 py-2 rounded-lg bg-blue-700 hover:bg-blue-800 disabled:opacity-60 text-sm font-medium text-white cursor-pointer"
+            className="btn-primary min-h-[44px] px-5"
           >
-            {saving ? 'Enregistrement...' : 'Enregistrer'}
+            {saving ? 'Enregistrement…' : initial ? 'Enregistrer' : 'Ajouter'}
           </button>
         </div>
       </form>
@@ -620,13 +688,14 @@ export function AgentModal({
   return (
     <ModalShell
       title={initial ? `Modifier ${initial.fullName}` : 'Ajouter un agent'}
+      subtitle="Les champs marqués * sont obligatoires."
       onClose={onClose}
     >
       <form onSubmit={handleSubmit} className="space-y-4" noValidate>
         {error && (
           <div
             role="alert"
-            className="p-3 rounded-lg border border-red-200 bg-red-50 text-xs text-red-700"
+            className="p-3 rounded-xl border border-rose-200 bg-rose-50 text-xs text-rose-700 animate-fade-in"
           >
             {error}
           </div>
@@ -636,7 +705,7 @@ export function AgentModal({
           <div>
             <label
               htmlFor="ag-matricule"
-              className="block text-xs font-medium text-slate-700 mb-1"
+              className="field-label"
             >
               Matricule *
             </label>
@@ -646,14 +715,14 @@ export function AgentModal({
               value={matricule}
               onChange={(e) => setMatricule(e.target.value)}
               placeholder="ex: AGT-120"
-              className="w-full min-h-[40px] px-3 py-2 text-sm font-mono border border-slate-300 rounded-lg text-slate-900 focus:outline-none focus:border-blue-600"
+              className="input font-mono"
             />
           </div>
 
           <div>
             <label
               htmlFor="ag-floor"
-              className="block text-xs font-medium text-slate-700 mb-1"
+              className="field-label"
             >
               Étage *
             </label>
@@ -661,7 +730,7 @@ export function AgentModal({
               id="ag-floor"
               value={floorNumber}
               onChange={(e) => setFloorNumber(Number(e.target.value))}
-              className="w-full min-h-[40px] px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white text-slate-900 focus:outline-none focus:border-blue-600"
+              className="input"
             >
               {FLOOR_NUMBERS.map((f) => (
                 <option key={f} value={f}>
@@ -675,7 +744,7 @@ export function AgentModal({
         <div>
           <label
             htmlFor="ag-name"
-            className="block text-xs font-medium text-slate-700 mb-1"
+            className="field-label"
           >
             Nom complet *
           </label>
@@ -685,14 +754,14 @@ export function AgentModal({
             value={fullName}
             onChange={(e) => setFullName(e.target.value)}
             placeholder="ex: Ilyas Benkirane"
-            className="w-full min-h-[40px] px-3 py-2 text-sm border border-slate-300 rounded-lg text-slate-900 focus:outline-none focus:border-blue-600"
+            className="input"
           />
         </div>
 
         <div>
           <label
             htmlFor="ag-dept"
-            className="block text-xs font-medium text-slate-700 mb-1"
+            className="field-label"
           >
             Service / Équipe *
           </label>
@@ -702,7 +771,7 @@ export function AgentModal({
             value={department}
             onChange={(e) => setDepartment(e.target.value)}
             placeholder="ex: Support Client FR"
-            className="w-full min-h-[40px] px-3 py-2 text-sm border border-slate-300 rounded-lg text-slate-900 focus:outline-none focus:border-blue-600"
+            className="input"
           />
         </div>
 
@@ -710,7 +779,7 @@ export function AgentModal({
           <div>
             <label
               htmlFor="ag-email"
-              className="block text-xs font-medium text-slate-700 mb-1"
+              className="field-label"
             >
               Email
             </label>
@@ -720,14 +789,14 @@ export function AgentModal({
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               placeholder="agent@entreprise.ma"
-              className="w-full min-h-[40px] px-3 py-2 text-sm border border-slate-300 rounded-lg text-slate-900 focus:outline-none focus:border-blue-600"
+              className="input"
             />
           </div>
 
           <div>
             <label
               htmlFor="ag-phone"
-              className="block text-xs font-medium text-slate-700 mb-1"
+              className="field-label"
             >
               Téléphone
             </label>
@@ -737,25 +806,25 @@ export function AgentModal({
               value={phone}
               onChange={(e) => setPhone(e.target.value)}
               placeholder="+212 6 ..."
-              className="w-full min-h-[40px] px-3 py-2 text-sm border border-slate-300 rounded-lg text-slate-900 focus:outline-none focus:border-blue-600"
+              className="input"
             />
           </div>
         </div>
 
-        <div className="pt-2 flex items-center justify-end gap-2.5">
+        <div className="pt-4 mt-1 border-t border-slate-100 flex items-center justify-end gap-2.5">
           <button
             type="button"
             onClick={onClose}
-            className="min-h-[42px] px-4 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-sm font-medium text-slate-700 cursor-pointer"
+            className="btn-secondary min-h-[44px] px-4"
           >
             Annuler
           </button>
           <button
             type="submit"
             disabled={saving}
-            className="min-h-[42px] px-4 py-2 rounded-lg bg-blue-700 hover:bg-blue-800 disabled:opacity-60 text-sm font-medium text-white cursor-pointer"
+            className="btn-primary min-h-[44px] px-5"
           >
-            {saving ? 'Enregistrement...' : 'Enregistrer'}
+            {saving ? 'Enregistrement…' : initial ? 'Enregistrer' : 'Ajouter'}
           </button>
         </div>
       </form>
@@ -779,13 +848,19 @@ export function ConfirmDeleteModal({
   onConfirm,
 }: ConfirmDeleteModalProps) {
   return (
-    <ModalShell title={title} onClose={onCancel}>
-      <p className="text-sm text-slate-600 leading-relaxed">{description}</p>
-      <div className="mt-5 flex items-center justify-end gap-2.5">
+    <ModalShell title={title} onClose={onCancel} size="sm">
+      <div className="flex items-start gap-3.5">
+        <span className="w-10 h-10 shrink-0 rounded-2xl bg-rose-50 text-rose-600 ring-1 ring-rose-100 flex items-center justify-center">
+          <Trash2 className="w-5 h-5" aria-hidden="true" />
+        </span>
+        <p className="text-sm text-slate-600 leading-relaxed pt-1">{description}</p>
+      </div>
+      <div className="mt-6 flex items-center justify-end gap-2.5">
         <button
           type="button"
           onClick={onCancel}
-          className="min-h-[42px] px-4 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-sm font-medium text-slate-700 cursor-pointer"
+          data-autofocus
+          className="btn-secondary min-h-[44px] px-4"
         >
           Annuler
         </button>
@@ -793,9 +868,9 @@ export function ConfirmDeleteModal({
           type="button"
           onClick={onConfirm}
           disabled={deleting}
-          className="min-h-[42px] px-4 py-2 rounded-lg bg-red-700 hover:bg-red-800 disabled:opacity-60 text-sm font-medium text-white cursor-pointer"
+          className="btn-danger min-h-[44px] px-5"
         >
-          {deleting ? 'Suppression...' : 'Supprimer'}
+          {deleting ? 'Suppression…' : 'Supprimer'}
         </button>
       </div>
     </ModalShell>

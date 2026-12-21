@@ -1,6 +1,7 @@
 import { useState } from 'react';
-import { Pencil, Plus, Trash2, UserCheck, UserMinus } from 'lucide-react';
+import { LayoutGrid, Pencil, Plus, Trash2, UserCheck, UserMinus } from 'lucide-react';
 import type { Agent, EquipmentItem, Workstation } from '../types/inventory.ts';
+import { AnimatedNumber, Avatar, EmptyState } from './ui.tsx';
 
 interface WorkstationsViewProps {
   selectedFloor: number | 'ALL';
@@ -33,6 +34,9 @@ export function WorkstationsView({
 
   const occupiedCount = floorWorkstations.filter((w) => w.isOccupied).length;
   const freeCount = floorWorkstations.length - occupiedCount;
+  const rate = floorWorkstations.length
+    ? Math.round((occupiedCount / floorWorkstations.length) * 100)
+    : 0;
 
   const visibleWorkstations = floorWorkstations.filter((w) => {
     if (filter === 'OCCUPIED') return w.isOccupied;
@@ -40,96 +44,83 @@ export function WorkstationsView({
     return true;
   });
 
+  const filters = [
+    { key: 'ALL', label: 'Tous', count: floorWorkstations.length },
+    { key: 'OCCUPIED', label: 'Occupés', count: occupiedCount },
+    { key: 'FREE', label: 'Libres', count: freeCount },
+  ] as const;
+
   return (
     <section className="space-y-5" aria-label="Gestion des postes">
-      {/* Postes Summary Strip */}
-      <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-        <div className="grid grid-cols-3 divide-x divide-slate-200">
-          <div className="p-4 sm:p-5" data-testid="postes-total">
-            <p className="text-xs font-medium text-slate-500">Total postes</p>
-            <p className="mt-1 text-2xl font-bold font-mono tabular-nums text-slate-900">
-              {floorWorkstations.length}
-            </p>
+      {/* Summary */}
+      <div className="grid grid-cols-3 gap-3 sm:gap-4 stagger">
+        <div className="card p-4 sm:p-5" data-testid="postes-total">
+          <p className="text-xs font-medium text-slate-500">Total postes</p>
+          <p className="mt-1.5 text-2xl sm:text-3xl font-bold font-display tabular-nums text-slate-900">
+            <AnimatedNumber value={floorWorkstations.length} />
+          </p>
+          <div className="mt-3 h-1.5 w-full bg-slate-100 rounded-full overflow-hidden">
+            <div
+              className="h-full bg-linear-to-r from-emerald-500 to-teal-400 rounded-full transition-[width] duration-700 ease-out"
+              style={{ width: `${rate}%` }}
+            />
           </div>
-          <div className="p-4 sm:p-5" data-testid="postes-occupied">
-            <p className="text-xs font-medium text-emerald-700">Occupés</p>
-            <p className="mt-1 text-2xl font-bold font-mono tabular-nums text-emerald-700">
-              {occupiedCount}
-            </p>
-          </div>
-          <div className="p-4 sm:p-5" data-testid="postes-free">
-            <p className="text-xs font-medium text-slate-600">Libres</p>
-            <p className="mt-1 text-2xl font-bold font-mono tabular-nums text-slate-900">
-              {freeCount}
-            </p>
-          </div>
+        </div>
+        <div className="card p-4 sm:p-5" data-testid="postes-occupied">
+          <p className="text-xs font-medium text-emerald-700">Occupés</p>
+          <p className="mt-1.5 text-2xl sm:text-3xl font-bold font-display tabular-nums text-emerald-700">
+            <AnimatedNumber value={occupiedCount} />
+          </p>
+          <p className="mt-2 text-[11px] text-slate-500 tabular-nums">{rate}% d’occupation</p>
+        </div>
+        <div className="card p-4 sm:p-5" data-testid="postes-free">
+          <p className="text-xs font-medium text-slate-500">Libres</p>
+          <p className="mt-1.5 text-2xl sm:text-3xl font-bold font-display tabular-nums text-slate-900">
+            <AnimatedNumber value={freeCount} />
+          </p>
+          <p className="mt-2 text-[11px] text-slate-500">disponibles</p>
         </div>
       </div>
 
-      {/* Filter Bar */}
+      {/* Filter bar */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div
-          className="inline-flex items-center p-0.5 bg-slate-200/70 rounded-lg"
-          role="group"
-          aria-label="Filtrer les postes par occupation"
-        >
-          <button
-            type="button"
-            onClick={() => setFilter('ALL')}
-            className={`min-h-[36px] px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-              filter === 'ALL'
-                ? 'bg-white text-slate-900 shadow-xs'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            Tous ({floorWorkstations.length})
-          </button>
-          <button
-            type="button"
-            onClick={() => setFilter('OCCUPIED')}
-            className={`min-h-[36px] px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-              filter === 'OCCUPIED'
-                ? 'bg-white text-slate-900 shadow-xs'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            Occupés ({occupiedCount})
-          </button>
-          <button
-            type="button"
-            onClick={() => setFilter('FREE')}
-            className={`min-h-[36px] px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-              filter === 'FREE'
-                ? 'bg-white text-slate-900 shadow-xs'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            Libres ({freeCount})
-          </button>
+        <div className="seg" role="group" aria-label="Filtrer les postes par occupation">
+          {filters.map((f) => (
+            <button
+              key={f.key}
+              type="button"
+              onClick={() => setFilter(f.key)}
+              aria-pressed={filter === f.key}
+              className={`seg-btn ${filter === f.key ? 'seg-btn-active' : ''}`}
+            >
+              {f.label} <span className="tabular-nums text-slate-400">({f.count})</span>
+            </button>
+          ))}
         </div>
 
-        <button
-          type="button"
-          onClick={onAddWorkstation}
-          className="min-h-[40px] px-3.5 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-medium text-slate-800 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
-        >
+        <button type="button" onClick={onAddWorkstation} className="btn-secondary">
           <Plus className="w-4 h-4" aria-hidden="true" />
           <span>Nouveau poste</span>
         </button>
       </div>
 
-      {/* Workstations Grid */}
+      {/* Grid */}
       {visibleWorkstations.length === 0 ? (
-        <div className="bg-white border border-slate-200 rounded-xl px-6 py-12 text-center">
-          <p className="text-sm font-medium text-slate-900">
-            Aucun poste dans cette vue
-          </p>
-          <p className="text-xs text-slate-500 mt-1">
-            Ajoutez un poste de travail ou modifiez votre filtre d’occupation.
-          </p>
+        <div className="card">
+          <EmptyState
+            icon={<LayoutGrid className="w-6 h-6" aria-hidden="true" />}
+            title="Aucun poste dans cette vue"
+            description="Ajoutez un poste de travail ou changez le filtre d’occupation."
+            action={
+              <button type="button" onClick={onAddWorkstation} className="btn-primary">
+                <Plus className="w-4 h-4" aria-hidden="true" />
+                <span>Nouveau poste</span>
+              </button>
+            }
+          />
         </div>
       ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
+        <div key={filter} className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3 sm:gap-4 stagger">
           {visibleWorkstations.map((ws) => {
             const agent = ws.agentId ? agentById.get(ws.agentId) : null;
             const linkedAssets = equipment.filter((e) => e.workstationId === ws.id);
@@ -137,47 +128,70 @@ export function WorkstationsView({
             return (
               <article
                 key={ws.id}
-                className="bg-white border border-slate-200 rounded-xl p-4 flex flex-col justify-between gap-4"
+                className={`card card-hover relative overflow-hidden p-4 flex flex-col justify-between gap-4 ${
+                  ws.isOccupied ? '' : 'border-dashed'
+                }`}
               >
-                <div className="space-y-2.5">
+                <span
+                  className={`absolute inset-y-0 left-0 w-1 ${
+                    ws.isOccupied ? 'bg-linear-to-b from-emerald-400 to-teal-500' : 'bg-slate-200'
+                  }`}
+                  aria-hidden="true"
+                />
+                <div className="space-y-3">
                   <div className="flex items-start justify-between gap-2">
                     <div>
-                      <h3 className="font-mono text-base font-bold text-slate-900">
-                        {ws.code}
-                      </h3>
+                      <h3 className="font-mono text-base font-bold text-slate-900">{ws.code}</h3>
                       <p className="text-xs text-slate-500 mt-0.5">
                         Étage {ws.floorNumber} · {ws.zone}
                       </p>
                     </div>
                     <span
-                      className={`text-xs font-semibold whitespace-nowrap ${
-                        ws.isOccupied ? 'text-emerald-700' : 'text-slate-500'
+                      className={`badge ${
+                        ws.isOccupied
+                          ? 'bg-emerald-50 text-emerald-700 ring-emerald-600/20'
+                          : 'bg-slate-50 text-slate-600 ring-slate-500/20'
                       }`}
                     >
+                      <span
+                        className={`w-1.5 h-1.5 rounded-full ${
+                          ws.isOccupied ? 'bg-emerald-500 animate-pulse' : 'bg-slate-400'
+                        }`}
+                        aria-hidden="true"
+                      />
                       {ws.isOccupied ? 'Occupé' : 'Libre'}
                     </span>
                   </div>
 
-                  <div className="pt-2.5 border-t border-slate-100 text-xs space-y-1.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-slate-500">Agent</span>
-                      <span className="font-medium text-slate-900 truncate">
-                        {agent
-                          ? `${agent.fullName} (${agent.matricule})`
-                          : ws.isOccupied
-                            ? 'Occupé (non attribué)'
-                            : 'Aucun'}
-                      </span>
-                    </div>
+                  <div className="flex items-center gap-2.5 rounded-xl bg-slate-50 px-3 py-2">
+                    {agent ? (
+                      <>
+                        <Avatar name={agent.fullName} size="sm" />
+                        <div className="min-w-0">
+                          <p className="text-sm font-medium text-slate-900 truncate">{agent.fullName}</p>
+                          <p className="text-[11px] font-mono text-slate-400">{agent.matricule}</p>
+                        </div>
+                      </>
+                    ) : (
+                      <p className="text-xs text-slate-500 py-1">
+                        {ws.isOccupied ? 'Occupé (agent non attribué)' : 'Aucun agent'}
+                      </p>
+                    )}
+                  </div>
 
-                    <div className="flex items-start justify-between gap-2">
-                      <span className="text-slate-500 shrink-0">Matériel</span>
-                      <span className="font-mono text-[11px] text-slate-700 text-right">
-                        {linkedAssets.length > 0
-                          ? linkedAssets.map((a) => a.assetNumber).join(' · ')
-                          : 'Aucun équipement lié'}
-                      </span>
-                    </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {linkedAssets.length > 0 ? (
+                      linkedAssets.map((a) => (
+                        <span
+                          key={a.id}
+                          className="px-2 py-0.5 rounded-md bg-white border border-slate-200 font-mono text-[11px] text-slate-700"
+                        >
+                          {a.assetNumber}
+                        </span>
+                      ))
+                    ) : (
+                      <span className="text-[11px] text-slate-400">Aucun équipement lié</span>
+                    )}
                   </div>
                 </div>
 
@@ -190,27 +204,32 @@ export function WorkstationsView({
                         ? `Libérer le poste ${ws.code}`
                         : `Marquer le poste ${ws.code} occupé`
                     }
-                    className="min-h-[38px] px-3 py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-medium text-slate-800 inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+                    className={`btn min-h-[36px] px-3 text-xs border ${
+                      ws.isOccupied
+                        ? 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                        : 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
+                    }`}
                   >
                     {ws.isOccupied ? (
                       <>
-                        <UserMinus className="w-3.5 h-3.5 text-slate-500" aria-hidden="true" />
+                        <UserMinus className="w-3.5 h-3.5" aria-hidden="true" />
                         <span>Libérer</span>
                       </>
                     ) : (
                       <>
-                        <UserCheck className="w-3.5 h-3.5 text-emerald-700" aria-hidden="true" />
+                        <UserCheck className="w-3.5 h-3.5" aria-hidden="true" />
                         <span>Marquer occupé</span>
                       </>
                     )}
                   </button>
 
-                  <div className="flex items-center gap-1">
+                  <div className="flex items-center gap-0.5">
                     <button
                       type="button"
                       onClick={() => onEditWorkstation(ws)}
                       aria-label={`Modifier poste ${ws.code}`}
-                      className="min-h-[38px] min-w-[38px] inline-flex items-center justify-center rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 cursor-pointer"
+                      title="Modifier"
+                      className="btn-icon"
                     >
                       <Pencil className="w-4 h-4" aria-hidden="true" />
                     </button>
@@ -218,7 +237,8 @@ export function WorkstationsView({
                       type="button"
                       onClick={() => onDeleteWorkstation(ws)}
                       aria-label={`Supprimer poste ${ws.code}`}
-                      className="min-h-[38px] min-w-[38px] inline-flex items-center justify-center rounded-lg text-slate-500 hover:text-red-700 hover:bg-red-50 cursor-pointer"
+                      title="Supprimer"
+                      className="btn-icon-danger"
                     >
                       <Trash2 className="w-4 h-4" aria-hidden="true" />
                     </button>

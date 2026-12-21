@@ -1,4 +1,4 @@
-import { ArrowRight } from 'lucide-react';
+import { ArrowRight, Headphones, LayoutGrid, Monitor, MonitorSmartphone } from 'lucide-react';
 import {
   EQUIPMENT_STATUSES,
   EQUIPMENT_STATUS_LABELS,
@@ -7,21 +7,40 @@ import {
   type EquipmentType,
   type FloorStats,
 } from '../types/inventory.ts';
+import { AnimatedNumber, STATUS_TONE } from './ui.tsx';
 
 interface FloorOverviewPanelProps {
   selectedFloor: number | 'ALL';
   floorStats: FloorStats | null;
   buildingSummary: BuildingSummary;
   onSelectFloor: (floor: number) => void;
-  onQuickFilter: (type: EquipmentType, status: EquipmentStatus) => void;
+  onQuickFilter: (type: EquipmentType, status: EquipmentStatus | 'ALL') => void;
 }
 
-const STATUS_TEXT_COLOR: Record<EquipmentStatus, string> = {
-  PRODUCTION: 'text-emerald-700',
-  STOCK: 'text-blue-700',
-  PANNE: 'text-red-700',
-  NOUVEAU: 'text-amber-700',
+const SHORT_LABEL: Record<EquipmentStatus, string> = {
+  PRODUCTION: 'Prod',
+  STOCK: 'Stock',
+  PANNE: 'Panne',
+  NOUVEAU: 'Neufs',
 };
+
+function StatusBar({ breakdown }: { breakdown: FloorStats['pc'] }) {
+  const total = breakdown.total || 1;
+  return (
+    <div className="mt-3 h-1.5 w-full rounded-full bg-slate-100 overflow-hidden flex">
+      {EQUIPMENT_STATUSES.map((s) =>
+        breakdown[s] > 0 ? (
+          <div
+            key={s}
+            className={`h-full ${STATUS_TONE[s].bar} transition-[width] duration-500 ease-out`}
+            style={{ width: `${(breakdown[s] / total) * 100}%` }}
+            title={`${EQUIPMENT_STATUS_LABELS[s]} : ${breakdown[s]}`}
+          />
+        ) : null,
+      )}
+    </div>
+  );
+}
 
 export function FloorOverviewPanel({
   selectedFloor,
@@ -36,261 +55,193 @@ export function FloorOverviewPanel({
   const categories: {
     type: EquipmentType;
     label: string;
+    icon: typeof Monitor;
+    tint: string;
     breakdown: FloorStats['pc'];
   }[] = [
-    { type: 'PC', label: 'PC', breakdown: activeStats.pc },
-    { type: 'ECRAN', label: 'Écrans', breakdown: activeStats.ecran },
-    { type: 'CASQUE', label: 'Casques', breakdown: activeStats.casque },
+    { type: 'PC', label: 'PC', icon: MonitorSmartphone, tint: 'from-indigo-500 to-violet-500', breakdown: activeStats.pc },
+    { type: 'ECRAN', label: 'Écrans', icon: Monitor, tint: 'from-sky-500 to-cyan-500', breakdown: activeStats.ecran },
+    { type: 'CASQUE', label: 'Casques', icon: Headphones, tint: 'from-fuchsia-500 to-pink-500', breakdown: activeStats.casque },
   ];
 
   return (
     <section className="space-y-5" aria-label="Compteurs du parc">
-      {/* Primary KPI Strip - Single Flat Container with Uniform 1px Hairlines */}
-      <div className="bg-slate-200 border border-slate-200 rounded-xl overflow-hidden grid grid-cols-2 lg:grid-cols-4 gap-px">
-        <div className="bg-white p-4 sm:p-5" data-testid="kpi-pc">
-          <p className="text-xs font-medium text-slate-500">Total PC</p>
-          <p className="mt-1.5 text-2xl sm:text-3xl font-bold font-mono tabular-nums text-slate-900">
-            {activeStats.pc.total}
-          </p>
-          <p className="mt-2 text-xs text-slate-500 tabular-nums leading-relaxed">
-            {activeStats.pc.PRODUCTION} prod · {activeStats.pc.STOCK} stock ·{' '}
-            {activeStats.pc.PANNE} panne · {activeStats.pc.NOUVEAU} neuf
-            {activeStats.pc.NOUVEAU > 1 ? 's' : ''}
-          </p>
-        </div>
+      {/* KPI cards */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 stagger">
+        {categories.map((cat) => {
+          const Icon = cat.icon;
+          return (
+            <button
+              key={cat.type}
+              type="button"
+              onClick={() => onQuickFilter(cat.type, 'ALL')}
+              data-testid={`kpi-${cat.type.toLowerCase()}`}
+              aria-label={`Afficher tous les ${cat.label} (${cat.breakdown.total})`}
+              className="card card-hover p-4 sm:p-5 text-left cursor-pointer group"
+            >
+              <div className="flex items-center justify-between">
+                <p className="text-xs font-medium text-slate-500">Total {cat.label}</p>
+                <span
+                  className={`w-8 h-8 rounded-xl bg-linear-to-br ${cat.tint} text-white flex items-center justify-center shadow-sm transition-transform duration-200 group-hover:scale-110 group-hover:rotate-3`}
+                >
+                  <Icon className="w-4 h-4" aria-hidden="true" />
+                </span>
+              </div>
+              <p className="mt-2 text-3xl font-bold font-display tabular-nums text-slate-900">
+                <AnimatedNumber value={cat.breakdown.total} />
+              </p>
+              <StatusBar breakdown={cat.breakdown} />
+              <p className="mt-2 text-[11px] text-slate-500 tabular-nums">
+                <span className="text-emerald-700 font-medium">{cat.breakdown.PRODUCTION}</span> prod ·{' '}
+                <span className="text-rose-700 font-medium">{cat.breakdown.PANNE}</span> panne
+              </p>
+            </button>
+          );
+        })}
 
-        <div className="bg-white p-4 sm:p-5" data-testid="kpi-ecran">
-          <p className="text-xs font-medium text-slate-500">Total Écrans</p>
-          <p className="mt-1.5 text-2xl sm:text-3xl font-bold font-mono tabular-nums text-slate-900">
-            {activeStats.ecran.total}
-          </p>
-          <p className="mt-2 text-xs text-slate-500 tabular-nums leading-relaxed">
-            {activeStats.ecran.PRODUCTION} prod · {activeStats.ecran.STOCK}{' '}
-            stock · {activeStats.ecran.PANNE} panne ·{' '}
-            {activeStats.ecran.NOUVEAU} neuf
-            {activeStats.ecran.NOUVEAU > 1 ? 's' : ''}
-          </p>
-        </div>
-
-        <div className="bg-white p-4 sm:p-5" data-testid="kpi-casque">
-          <p className="text-xs font-medium text-slate-500">Total Casques</p>
-          <p className="mt-1.5 text-2xl sm:text-3xl font-bold font-mono tabular-nums text-slate-900">
-            {activeStats.casque.total}
-          </p>
-          <p className="mt-2 text-xs text-slate-500 tabular-nums leading-relaxed">
-            {activeStats.casque.PRODUCTION} prod · {activeStats.casque.STOCK}{' '}
-            stock · {activeStats.casque.PANNE} panne ·{' '}
-            {activeStats.casque.NOUVEAU} neuf
-            {activeStats.casque.NOUVEAU > 1 ? 's' : ''}
-          </p>
-        </div>
-
-        <div className="bg-white p-4 sm:p-5" data-testid="kpi-postes">
-          <div className="flex items-baseline justify-between gap-2">
-            <p className="text-xs font-medium text-slate-500">
-              Postes de travail
-            </p>
-            <span className="text-xs font-mono tabular-nums text-slate-500">
-              {activeStats.occupancyRate}%
+        <div className="card p-4 sm:p-5" data-testid="kpi-postes">
+          <div className="flex items-center justify-between">
+            <p className="text-xs font-medium text-slate-500">Postes occupés</p>
+            <span className="w-8 h-8 rounded-xl bg-linear-to-br from-emerald-500 to-teal-500 text-white flex items-center justify-center shadow-sm">
+              <LayoutGrid className="w-4 h-4" aria-hidden="true" />
             </span>
           </div>
-          <p className="mt-1.5 text-2xl sm:text-3xl font-bold font-mono tabular-nums text-slate-900">
-            {activeStats.occupiedPostes}
-            <span className="text-base font-normal text-slate-400">
-              {' '}
-              / {activeStats.totalPostes}
-            </span>
+          <p className="mt-2 text-3xl font-bold font-display tabular-nums text-slate-900">
+            <AnimatedNumber value={activeStats.occupiedPostes} />
+            <span className="text-base font-medium text-slate-400"> / {activeStats.totalPostes}</span>
           </p>
-          <div className="mt-2.5 h-1.5 w-full bg-slate-100 rounded-full overflow-hidden">
+          <div className="mt-3 h-1.5 w-full bg-slate-100 rounded-full overflow-hidden">
             <div
-              className="h-full bg-blue-700 rounded-full transition-all duration-200"
+              className="h-full bg-linear-to-r from-emerald-500 to-teal-400 rounded-full transition-[width] duration-700 ease-out"
               style={{ width: `${activeStats.occupancyRate}%` }}
             />
           </div>
-          <p className="mt-2 text-xs text-slate-600 tabular-nums">
-            {activeStats.occupiedPostes} occupé
-            {activeStats.occupiedPostes > 1 ? 's' : ''} ·{' '}
-            {activeStats.freePostes} libre
-            {activeStats.freePostes > 1 ? 's' : ''}
+          <p className="mt-2 text-[11px] text-slate-500 tabular-nums">
+            <span className="font-medium text-slate-700">{activeStats.occupancyRate}%</span> ·{' '}
+            {activeStats.freePostes} libre{activeStats.freePostes > 1 ? 's' : ''}
           </p>
         </div>
       </div>
 
-      {/* 4-Status Matrix for PC, Ecrans, Casques */}
-      <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-        <div className="px-4 sm:px-5 py-3.5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+      {/* Status matrix */}
+      <div className="card overflow-hidden animate-fade-up">
+        <div className="px-4 sm:px-5 py-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2">
           <div>
             <h2 className="text-sm font-semibold text-slate-900">
               Détail par statut —{' '}
-              {selectedFloor === 'ALL'
-                ? 'Tous les étages (1 à 6)'
-                : `Étage ${selectedFloor}`}
+              {selectedFloor === 'ALL' ? 'tous les étages' : `étage ${selectedFloor}`}
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
-              Appuyez sur un compteur pour filtrer la liste ci-dessous.
+              Cliquez sur un chiffre pour filtrer la liste.
             </p>
           </div>
-          <span className="text-xs font-mono tabular-nums text-slate-500">
-            Total : {activeStats.totalEquipment}
-          </span>
+          <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-500">
+            {EQUIPMENT_STATUSES.map((s) => (
+              <span key={s} className="inline-flex items-center gap-1.5">
+                <span className={`w-2 h-2 rounded-full ${STATUS_TONE[s].dot}`} aria-hidden="true" />
+                {EQUIPMENT_STATUS_LABELS[s]}
+              </span>
+            ))}
+          </div>
         </div>
 
-        {/* Desktop & Tablet 6-Column Table */}
-        <div className="hidden sm:block overflow-x-auto">
-          <table className="w-full text-left border-collapse">
-            <thead>
-              <tr className="border-b border-slate-200 bg-slate-50/70 text-xs font-medium text-slate-500">
-                <th className="py-3 px-4 sm:px-5">Catégorie</th>
-                {EQUIPMENT_STATUSES.map((status) => (
-                  <th
-                    key={status}
-                    className="py-3 px-3 sm:px-4 text-right whitespace-nowrap"
-                  >
-                    <span className={STATUS_TEXT_COLOR[status]}>
-                      {EQUIPMENT_STATUS_LABELS[status]}
-                    </span>
-                  </th>
-                ))}
-                <th className="py-3 px-4 sm:px-5 text-right whitespace-nowrap text-slate-900">
-                  Total
-                </th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-200 text-sm">
-              {categories.map((cat) => (
-                <tr
-                  key={cat.type}
-                  className="hover:bg-slate-50/70 transition-colors"
-                >
-                  <td className="py-3 px-4 sm:px-5 font-semibold text-slate-900 whitespace-nowrap">
-                    {cat.label}
-                  </td>
-                  {EQUIPMENT_STATUSES.map((status) => (
-                    <td key={status} className="py-2 px-2 sm:px-3 text-right">
-                      <button
-                        type="button"
-                        onClick={() => onQuickFilter(cat.type, status)}
-                        aria-label={`Filtrer ${cat.label} ${EQUIPMENT_STATUS_LABELS[status]} (${cat.breakdown[status]})`}
-                        className={`inline-flex items-center justify-end min-h-[36px] min-w-[44px] px-2.5 py-1 rounded-md font-mono tabular-nums font-medium hover:bg-slate-100 transition-colors cursor-pointer ${STATUS_TEXT_COLOR[status]}`}
-                      >
-                        {cat.breakdown[status]}
-                      </button>
-                    </td>
-                  ))}
-                  <td className="py-3 px-4 sm:px-5 text-right font-mono tabular-nums font-bold text-slate-900">
-                    {cat.breakdown.total}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-
-        {/* Mobile Native 4-Status Breakdown (Zero Horizontal Clipping) */}
-        <div className="sm:hidden divide-y divide-slate-200">
+        <div className="divide-y divide-slate-100">
           {categories.map((cat) => (
-            <div key={cat.type} className="p-4 space-y-2.5">
-              <div className="flex items-center justify-between">
-                <span className="text-sm font-semibold text-slate-900">
-                  {cat.label}
-                </span>
-                <span className="text-xs font-mono tabular-nums font-semibold text-slate-700">
+            <div
+              key={cat.type}
+              className="px-4 sm:px-5 py-3 grid grid-cols-1 sm:grid-cols-[110px_1fr_70px] items-center gap-2.5 sm:gap-4"
+            >
+              <div className="flex items-center justify-between sm:block">
+                <span className="text-sm font-semibold text-slate-900">{cat.label}</span>
+                <span className="sm:hidden text-xs font-mono tabular-nums font-semibold text-slate-600">
                   Total {cat.breakdown.total}
                 </span>
               </div>
-              <div className="grid grid-cols-4 gap-1.5">
-                {(
-                  [
-                    { status: 'PRODUCTION', short: 'Prod' },
-                    { status: 'STOCK', short: 'Stock' },
-                    { status: 'PANNE', short: 'Panne' },
-                    { status: 'NOUVEAU', short: 'Neufs' },
-                  ] as const
-                ).map(({ status, short }) => (
+              <div className="grid grid-cols-4 gap-1.5 sm:gap-2">
+                {EQUIPMENT_STATUSES.map((status) => (
                   <button
                     key={status}
                     type="button"
                     onClick={() => onQuickFilter(cat.type, status)}
                     aria-label={`Filtrer ${cat.label} ${EQUIPMENT_STATUS_LABELS[status]} (${cat.breakdown[status]})`}
-                    className="min-h-[48px] px-1.5 py-2 rounded-lg bg-slate-50 hover:bg-slate-100 active:bg-slate-200/70 flex flex-col items-center justify-center transition-colors cursor-pointer"
+                    className={`min-h-[48px] rounded-xl px-2 py-1.5 flex flex-col items-center justify-center cursor-pointer transition-[background-color,transform] duration-150 active:scale-95 ${STATUS_TONE[status].soft}`}
                   >
-                    <span
-                      className={`text-sm font-mono tabular-nums font-bold ${STATUS_TEXT_COLOR[status]}`}
-                    >
+                    <span className={`text-base font-bold font-mono tabular-nums ${STATUS_TONE[status].text}`}>
                       {cat.breakdown[status]}
                     </span>
-                    <span className="text-[11px] text-slate-600 mt-0.5">
-                      {short}
+                    <span className="text-[10px] font-medium text-slate-500">
+                      {SHORT_LABEL[status]}
                     </span>
                   </button>
                 ))}
               </div>
+              <span className="hidden sm:block text-right font-mono tabular-nums font-bold text-slate-900">
+                {cat.breakdown.total}
+              </span>
             </div>
           ))}
         </div>
       </div>
 
-      {/* Building Floor-by-Floor Comparison when in Global View */}
+      {/* Building overview (global view) */}
       {selectedFloor === 'ALL' && (
-        <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-          <div className="px-4 sm:px-5 py-3.5 border-b border-slate-200 flex items-center justify-between">
-            <h2 className="text-sm font-semibold text-slate-900">
-              Récapitulatif des 6 étages
-            </h2>
-            <span className="text-xs text-slate-500">
-              Sélectionnez un étage pour le détail
-            </span>
+        <div className="space-y-3 animate-fade-up">
+          <div className="flex items-center justify-between px-1">
+            <h2 className="text-sm font-semibold text-slate-900">Les 6 étages</h2>
+            <span className="text-xs text-slate-500">Cliquez sur un étage pour le détail</span>
           </div>
-
-          <div className="divide-y divide-slate-200">
-            {buildingSummary.floors.map((floor) => (
-              <div
-                key={floor.floorNumber}
-                className="px-4 sm:px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-slate-50/70 transition-colors"
-              >
-                <div className="flex items-center justify-between sm:justify-start gap-4">
-                  <span className="text-sm font-semibold text-slate-900 min-w-[76px]">
-                    Étage {floor.floorNumber}
-                  </span>
-                  <span className="text-xs text-slate-500 tabular-nums">
-                    Postes :{' '}
-                    <strong className="font-mono text-slate-900">
-                      {floor.occupiedPostes}
-                    </strong>{' '}
-                    occupés ·{' '}
-                    <strong className="font-mono text-slate-700">
-                      {floor.freePostes}
-                    </strong>{' '}
-                    libres ({floor.totalPostes})
-                  </span>
-                </div>
-
-                <div className="flex items-center justify-between sm:justify-end gap-5 text-xs tabular-nums">
-                  <div className="flex items-center gap-4 font-mono text-slate-700">
-                    <span>
-                      PC <strong className="text-slate-900">{floor.pc.total}</strong>
-                    </span>
-                    <span>
-                      Écrans{' '}
-                      <strong className="text-slate-900">{floor.ecran.total}</strong>
-                    </span>
-                    <span>
-                      Casques{' '}
-                      <strong className="text-slate-900">{floor.casque.total}</strong>
-                    </span>
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3 sm:gap-4 stagger">
+            {buildingSummary.floors.map((floor) => {
+              const rate = floor.totalPostes
+                ? Math.round((floor.occupiedPostes / floor.totalPostes) * 100)
+                : 0;
+              return (
+                <button
+                  key={floor.floorNumber}
+                  type="button"
+                  onClick={() => onSelectFloor(floor.floorNumber)}
+                  className="card card-hover p-4 text-left cursor-pointer group"
+                >
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-3">
+                      <span className="w-10 h-10 rounded-xl bg-slate-900 text-white font-display font-bold flex items-center justify-center">
+                        {floor.floorNumber}
+                      </span>
+                      <div>
+                        <p className="text-sm font-semibold text-slate-900">
+                          Étage {floor.floorNumber}
+                        </p>
+                        <p className="text-xs text-slate-500 tabular-nums">
+                          {floor.occupiedPostes}/{floor.totalPostes} postes occupés
+                        </p>
+                      </div>
+                    </div>
+                    <ArrowRight
+                      className="w-4 h-4 text-slate-400 transition-transform duration-200 group-hover:translate-x-1 group-hover:text-indigo-600"
+                      aria-hidden="true"
+                    />
                   </div>
-
-                  <button
-                    type="button"
-                    onClick={() => onSelectFloor(floor.floorNumber)}
-                    className="min-h-[36px] px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-xs font-medium text-blue-700 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
-                  >
-                    <span>Ouvrir</span>
-                    <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
-                  </button>
-                </div>
-              </div>
-            ))}
+                  <div className="mt-3 h-1.5 w-full bg-slate-100 rounded-full overflow-hidden">
+                    <div
+                      className="h-full bg-linear-to-r from-indigo-500 to-sky-400 rounded-full transition-[width] duration-700 ease-out"
+                      style={{ width: `${rate}%` }}
+                    />
+                  </div>
+                  <div className="mt-3 grid grid-cols-3 gap-2 text-center">
+                    {[
+                      { label: 'PC', v: floor.pc.total },
+                      { label: 'Écrans', v: floor.ecran.total },
+                      { label: 'Casques', v: floor.casque.total },
+                    ].map((x) => (
+                      <div key={x.label} className="rounded-lg bg-slate-50 py-1.5">
+                        <p className="text-sm font-bold font-mono tabular-nums text-slate-900">{x.v}</p>
+                        <p className="text-[10px] text-slate-500">{x.label}</p>
+                      </div>
+                    ))}
+                  </div>
+                </button>
+              );
+            })}
           </div>
         </div>
       )}

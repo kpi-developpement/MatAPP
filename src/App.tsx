@@ -1,12 +1,14 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
   Building2,
+  Keyboard,
   LayoutGrid,
   LogIn,
   LogOut,
   Monitor,
   Plus,
+  RefreshCw,
   Users,
 } from 'lucide-react';
 import { auth, logOut, signInWithGoogle } from './lib/firebase.ts';
@@ -51,6 +53,7 @@ import {
   EquipmentModal,
   WorkstationModal,
 } from './components/EntityModals.tsx';
+import { Avatar, Toaster, isTypingTarget, type ToastItem } from './components/ui.tsx';
 
 type NavTab = 'INVENTORY' | 'POSTES' | 'AGENTS';
 
@@ -58,6 +61,29 @@ type DeleteTarget =
   | { kind: 'equipment'; item: EquipmentItem }
   | { kind: 'workstation'; item: Workstation }
   | { kind: 'agent'; item: Agent };
+
+const NAV_ITEMS: { tab: NavTab; label: string; icon: typeof Monitor }[] = [
+  { tab: 'INVENTORY', label: 'Inventaire', icon: Monitor },
+  { tab: 'POSTES', label: 'Postes', icon: LayoutGrid },
+  { tab: 'AGENTS', label: 'Agents', icon: Users },
+];
+
+const TAB_LABEL: Record<NavTab, string> = {
+  INVENTORY: 'Inventaire',
+  POSTES: 'Postes',
+  AGENTS: 'Agents',
+};
+
+function readStored<T>(key: string, fallback: T, valid: (v: unknown) => boolean): T {
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (raw === null) return fallback;
+    const parsed: unknown = JSON.parse(raw);
+    return valid(parsed) ? (parsed as T) : fallback;
+  } catch {
+    return fallback;
+  }
+}
 
 function isAutostartRequested(): boolean {
   if (typeof window === 'undefined') return false;
@@ -77,8 +103,40 @@ export default function App() {
   const [dataLoading, setDataLoading] = useState(false);
   const [dataError, setDataError] = useState<string | null>(null);
 
-  const [selectedFloor, setSelectedFloor] = useState<number | 'ALL'>(1);
-  const [activeTab, setActiveTab] = useState<NavTab>('INVENTORY');
+  const [selectedFloor, setSelectedFloor] = useState<number | 'ALL'>(() =>
+    readStored<number | 'ALL'>('parcit.floor', 'ALL', (v) =>
+      v === 'ALL' || (FLOOR_NUMBERS as readonly number[]).includes(v as number),
+    ),
+  );
+  const [activeTab, setActiveTab] = useState<NavTab>(() =>
+    readStored<NavTab>('parcit.tab', 'INVENTORY', (v) =>
+      v === 'INVENTORY' || v === 'POSTES' || v === 'AGENTS',
+    ),
+  );
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('parcit.floor', JSON.stringify(selectedFloor));
+      window.localStorage.setItem('parcit.tab', JSON.stringify(activeTab));
+    } catch {
+      /* storage unavailable: ignore */
+    }
+  }, [selectedFloor, activeTab]);
+
+  // Toasts
+  const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const toastId = useRef(0);
+  const dismissToast = useCallback((id: number) => {
+    setToasts((prev) => prev.filter((t) => t.id !== id));
+  }, []);
+  const notify = useCallback(
+    (message: string, kind: ToastItem['kind'] = 'success') => {
+      const id = ++toastId.current;
+      setToasts((prev) => [...prev.slice(-2), { id, kind, message }]);
+      window.setTimeout(() => dismissToast(id), kind === 'error' ? 6000 : 3200);
+    },
+    [dismissToast],
+  );
 
   const [typeFilter, setTypeFilter] = useState<EquipmentType | 'ALL'>('ALL');
   const [statusFilter, setStatusFilter] = useState<EquipmentStatus | 'ALL'>('ALL');
@@ -245,6 +303,11 @@ export default function App() {
           }));
         }
       }
+      notify(
+        equipmentModal.item
+          ? `Matériel ${payload.assetNumber} mis à jour.`
+          : `Matériel ${payload.assetNumber} ajouté.`,
+      );
       setEquipmentModal({ open: false, item: null });
     } finally {
       setSaving(false);
@@ -303,6 +366,11 @@ export default function App() {
           }));
         }
       }
+      notify(
+        workstationModal.item
+          ? `Poste ${payload.code} mis à jour.`
+          : `Poste ${payload.code} ajouté.`,
+      );
       setWorkstationModal({ open: false, item: null });
     } finally {
       setSaving(false);
@@ -328,11 +396,13 @@ export default function App() {
           ),
         }));
       } catch (err: unknown) {
-        setDataError(
+        notify(
           err instanceof Error
             ? err.message
             : 'Erreur lors de la mise à jour du poste.',
+          'error',
         );
+        return;
       }
     } else {
       setInventory((prev) => ({
@@ -342,6 +412,11 @@ export default function App() {
         ),
       }));
     }
+    notify(
+      nextPayload.isOccupied
+        ? `Poste ${ws.code} marqué occupé.`
+        : `Poste ${ws.code} libéré.`,
+    );
   };
 
   const handleSaveAgent = async (payload: AgentPayload) => {
@@ -385,6 +460,11 @@ export default function App() {
           }));
         }
       }
+      notify(
+        agentModal.item
+          ? `Agent ${payload.fullName} mis à jour.`
+          : `Agent ${payload.fullName} ajouté.`,
+      );
       setAgentModal({ open: false, item: null });
     } finally {
       setSaving(false);
@@ -429,10 +509,18 @@ export default function App() {
           ),
         }));
       }
+      notify(
+        deleteTarget.kind === 'equipment'
+          ? `Matériel ${deleteTarget.item.assetNumber} supprimé.`
+          : deleteTarget.kind === 'workstation'
+            ? `Poste ${deleteTarget.item.code} supprimé.`
+            : `Agent ${deleteTarget.item.fullName} supprimé.`,
+      );
       setDeleteTarget(null);
     } catch (err: unknown) {
-      setDataError(
+      notify(
         err instanceof Error ? err.message : 'Erreur lors de la suppression.',
+        'error',
       );
     } finally {
       setSaving(false);
@@ -456,10 +544,61 @@ export default function App() {
         ? 'Ajouter agent'
         : 'Ajouter matériel';
 
+  const anyModalOpen =
+    equipmentModal.open || workstationModal.open || agentModal.open || deleteTarget !== null;
+  const inApp = Boolean(user) || demoMode;
+
+  // Keyboard shortcuts: N = new, / = search, 0 = global, 1-6 = floors, I/P/A = tabs
+  useEffect(() => {
+    if (!inApp) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (anyModalOpen || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (isTypingTarget(e.target)) return;
+      const key = e.key.toLowerCase();
+      if (key === 'n') {
+        e.preventDefault();
+        handlePrimaryAction();
+      } else if (key === '/') {
+        const input = document.getElementById(
+          activeTab === 'AGENTS' ? 'agents-search' : 'equipment-search',
+        );
+        if (input) {
+          e.preventDefault();
+          input.focus();
+        }
+      } else if (key === '0') {
+        setSelectedFloor('ALL');
+      } else if (/^[1-6]$/.test(key)) {
+        setSelectedFloor(Number(key));
+      } else if (key === 'i') {
+        setActiveTab('INVENTORY');
+      } else if (key === 'p') {
+        setActiveTab('POSTES');
+      } else if (key === 'a') {
+        setActiveTab('AGENTS');
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  });
+
+  const scrollToList = () => {
+    window.requestAnimationFrame(() => {
+      document
+        .getElementById('equipment-list')
+        ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+  };
+
   if (!authReady && !demoMode) {
     return (
-      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
-        <p className="text-sm text-slate-500">Chargement de ParcIT...</p>
+      <div className="min-h-screen auth-bg relative flex items-center justify-center p-6">
+        <div className="relative flex flex-col items-center gap-4 animate-fade-in">
+          <div className="w-12 h-12 rounded-2xl bg-linear-to-br from-indigo-400 to-sky-500 text-white flex items-center justify-center shadow-[0_10px_30px_-8px_rgb(99_102_241/0.8)] animate-pulse">
+            <Building2 className="w-6 h-6" aria-hidden="true" />
+          </div>
+          <p className="text-sm text-indigo-100/80">Chargement de ParcIT…</p>
+        </div>
       </div>
     );
   }
@@ -476,87 +615,83 @@ export default function App() {
   }
 
   const floorLabel =
+    selectedFloor === 'ALL' ? 'Vue globale' : `Étage ${selectedFloor}`;
+  const floorSubtitle =
     selectedFloor === 'ALL'
-      ? 'Vue globale (6 étages)'
-      : `Étage ${selectedFloor}`;
+      ? `${buildingSummary.totalEquipment} équipements · ${buildingSummary.occupiedPostes}/${buildingSummary.totalPostes} postes occupés`
+      : activeFloorStats
+        ? `${activeFloorStats.totalEquipment} équipements · ${activeFloorStats.occupiedPostes}/${activeFloorStats.totalPostes} postes occupés`
+        : '';
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 flex">
-      {/* Desktop Sidebar (240px) */}
-      <aside className="hidden lg:flex lg:flex-col lg:w-60 lg:fixed lg:inset-y-0 bg-white border-r border-slate-200 z-30">
-        <div className="h-14 px-5 flex items-center gap-2.5 border-b border-slate-200 shrink-0">
-          <div className="w-7 h-7 rounded-md bg-blue-700 text-white flex items-center justify-center shrink-0">
-            <Building2 className="w-4 h-4" aria-hidden="true" />
+    <div className="min-h-screen text-slate-900 flex">
+      {/* Animated background */}
+      <div className="app-bg" aria-hidden="true">
+        <div className="blob blob-1" />
+        <div className="blob blob-2" />
+        <div className="blob blob-3" />
+      </div>
+
+      {/* Desktop sidebar */}
+      <aside className="sidebar-bg hidden lg:flex lg:flex-col lg:w-64 lg:fixed lg:inset-y-0 z-30 text-slate-300">
+        <div className="h-16 px-5 flex items-center gap-3 shrink-0">
+          <div className="w-9 h-9 rounded-xl bg-linear-to-br from-indigo-400 to-sky-500 text-white flex items-center justify-center shadow-[0_8px_20px_-6px_rgb(99_102_241/0.8)]">
+            <Building2 className="w-4.5 h-4.5" aria-hidden="true" />
           </div>
-          <span className="text-base font-bold tracking-tight text-slate-900 whitespace-nowrap">
-            ParcIT
-          </span>
+          <div className="leading-tight">
+            <span className="block text-base font-bold font-display tracking-tight text-white">ParcIT</span>
+            <span className="block text-[11px] text-slate-400">
+              {user ? 'Données en direct' : 'Mode démo'}
+            </span>
+          </div>
         </div>
 
-        <div className="flex-1 overflow-y-auto px-3 py-4 space-y-6">
-          {/* Primary Section Navigation */}
+        <div className="flex-1 overflow-y-auto px-3 py-3 space-y-6">
           <nav aria-label="Navigation principale" className="space-y-1">
-            <p className="px-2.5 pb-1 text-xs font-medium text-slate-400">
+            <p className="px-3 pb-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
               Modules
             </p>
-            <button
-              type="button"
-              onClick={() => setActiveTab('INVENTORY')}
-              className={`w-full min-h-[40px] px-2.5 py-2 rounded-lg text-sm font-medium flex items-center gap-2.5 transition-colors cursor-pointer whitespace-nowrap ${
-                activeTab === 'INVENTORY'
-                  ? 'bg-blue-50 text-blue-700'
-                  : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-              }`}
-            >
-              <Monitor className="w-4 h-4 shrink-0" aria-hidden="true" />
-              <span>Inventaire</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('POSTES')}
-              className={`w-full min-h-[40px] px-2.5 py-2 rounded-lg text-sm font-medium flex items-center gap-2.5 transition-colors cursor-pointer whitespace-nowrap ${
-                activeTab === 'POSTES'
-                  ? 'bg-blue-50 text-blue-700'
-                  : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-              }`}
-            >
-              <LayoutGrid className="w-4 h-4 shrink-0" aria-hidden="true" />
-              <span>Postes</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('AGENTS')}
-              className={`w-full min-h-[40px] px-2.5 py-2 rounded-lg text-sm font-medium flex items-center gap-2.5 transition-colors cursor-pointer whitespace-nowrap ${
-                activeTab === 'AGENTS'
-                  ? 'bg-blue-50 text-blue-700'
-                  : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-              }`}
-            >
-              <Users className="w-4 h-4 shrink-0" aria-hidden="true" />
-              <span>Agents</span>
-            </button>
+            {NAV_ITEMS.map(({ tab, label, icon: Icon }) => {
+              const active = activeTab === tab;
+              return (
+                <button
+                  key={tab}
+                  type="button"
+                  onClick={() => setActiveTab(tab)}
+                  aria-current={active ? 'page' : undefined}
+                  className={`relative w-full min-h-[42px] px-3 py-2 rounded-xl text-sm font-medium flex items-center gap-3 transition-colors duration-150 cursor-pointer ${
+                    active
+                      ? 'bg-white/10 text-white'
+                      : 'text-slate-400 hover:bg-white/5 hover:text-white'
+                  }`}
+                >
+                  {active && (
+                    <span className="absolute left-0 top-2 bottom-2 w-1 rounded-r-full bg-linear-to-b from-indigo-400 to-sky-400 animate-fade-in" aria-hidden="true" />
+                  )}
+                  <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-indigo-300' : ''}`} aria-hidden="true" />
+                  <span className="flex-1 text-left">{label}</span>
+                  <span className="kbd border-white/10 bg-white/5 text-slate-500">{label[0]}</span>
+                </button>
+              );
+            })}
           </nav>
 
-          {/* 6-Floor Selector */}
           <nav aria-label="Sélection des étages" className="space-y-1">
-            <p className="px-2.5 pb-1 text-xs font-medium text-slate-400">
-              Étages (1 à 6)
+            <p className="px-3 pb-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+              Étages
             </p>
             <button
               type="button"
               onClick={() => setSelectedFloor('ALL')}
-              className={`w-full min-h-[38px] px-2.5 py-1.5 rounded-lg text-sm flex items-center justify-between transition-colors cursor-pointer whitespace-nowrap ${
+              aria-current={selectedFloor === 'ALL' ? 'true' : undefined}
+              className={`w-full min-h-[40px] px-3 py-1.5 rounded-xl text-sm flex items-center justify-between transition-colors duration-150 cursor-pointer ${
                 selectedFloor === 'ALL'
-                  ? 'bg-slate-900 text-white font-medium'
-                  : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                  ? 'bg-linear-to-r from-indigo-500 to-indigo-600 text-white font-medium shadow-[0_8px_20px_-8px_rgb(99_102_241/0.9)]'
+                  : 'text-slate-400 hover:bg-white/5 hover:text-white'
               }`}
             >
               <span>Vue globale</span>
-              <span
-                className={`text-xs font-mono tabular-nums ${
-                  selectedFloor === 'ALL' ? 'text-slate-300' : 'text-slate-400'
-                }`}
-              >
+              <span className="text-xs font-mono tabular-nums opacity-70">
                 {buildingSummary.totalEquipment}
               </span>
             </button>
@@ -564,45 +699,60 @@ export default function App() {
             {FLOOR_NUMBERS.map((floor) => {
               const st = buildingSummary.floors[floor - 1];
               const active = selectedFloor === floor;
+              const rate = st.totalPostes ? (st.occupiedPostes / st.totalPostes) * 100 : 0;
               return (
                 <button
                   key={floor}
                   type="button"
                   onClick={() => setSelectedFloor(floor)}
-                  className={`w-full min-h-[38px] px-2.5 py-1.5 rounded-lg text-sm flex items-center justify-between transition-colors cursor-pointer whitespace-nowrap ${
+                  aria-current={active ? 'true' : undefined}
+                  className={`w-full min-h-[40px] px-3 py-1.5 rounded-xl text-sm flex items-center gap-3 transition-colors duration-150 cursor-pointer ${
                     active
-                      ? 'bg-slate-900 text-white font-medium'
-                      : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                      ? 'bg-linear-to-r from-indigo-500 to-indigo-600 text-white font-medium shadow-[0_8px_20px_-8px_rgb(99_102_241/0.9)]'
+                      : 'text-slate-400 hover:bg-white/5 hover:text-white'
                   }`}
                 >
-                  <span>Étage {floor}</span>
-                  <span
-                    className={`text-xs font-mono tabular-nums ${
-                      active ? 'text-slate-300' : 'text-slate-400'
-                    }`}
-                  >
+                  <span className="w-16 text-left">Étage {floor}</span>
+                  <span className="flex-1 h-1 rounded-full bg-white/10 overflow-hidden">
+                    <span
+                      className={`block h-full rounded-full ${active ? 'bg-white' : 'bg-indigo-400/70'}`}
+                      style={{ width: `${rate}%` }}
+                    />
+                  </span>
+                  <span className="text-xs font-mono tabular-nums opacity-70">
                     {st.occupiedPostes}/{st.totalPostes}
                   </span>
                 </button>
               );
             })}
           </nav>
+
+          <div className="mx-1 rounded-xl border border-white/10 bg-white/5 p-3 text-[11px] text-slate-400 space-y-1.5">
+            <p className="flex items-center gap-1.5 font-semibold text-slate-300">
+              <Keyboard className="w-3.5 h-3.5" aria-hidden="true" /> Raccourcis
+            </p>
+            <p className="flex justify-between"><span>Ajouter</span><span className="kbd border-white/10 bg-white/5 text-slate-400">N</span></p>
+            <p className="flex justify-between"><span>Rechercher</span><span className="kbd border-white/10 bg-white/5 text-slate-400">/</span></p>
+            <p className="flex justify-between"><span>Étage 1–6 · global</span><span className="kbd border-white/10 bg-white/5 text-slate-400">1–6 · 0</span></p>
+          </div>
         </div>
 
-        {/* Account Footer */}
-        <div className="p-3 border-t border-slate-200">
+        <div className="p-3 border-t border-white/10">
           {user ? (
-            <div className="space-y-2">
-              <p className="px-2 text-xs text-slate-600 truncate">
-                {user.email}
-              </p>
+            <div className="flex items-center gap-2.5 px-1.5">
+              <Avatar name={user.displayName || user.email || 'Utilisateur'} size="sm" />
+              <div className="min-w-0 flex-1">
+                <p className="text-xs font-medium text-white truncate">{user.displayName || 'Connecté'}</p>
+                <p className="text-[11px] text-slate-400 truncate">{user.email}</p>
+              </div>
               <button
                 type="button"
                 onClick={handleSignOut}
-                className="w-full min-h-[38px] px-2.5 py-1.5 rounded-lg text-xs font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900 flex items-center gap-2 cursor-pointer"
+                aria-label="Déconnexion"
+                title="Déconnexion"
+                className="w-9 h-9 rounded-lg inline-flex items-center justify-center text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer transition-colors"
               >
-                <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Déconnexion</span>
+                <LogOut className="w-4 h-4" aria-hidden="true" />
               </button>
             </div>
           ) : (
@@ -610,109 +760,130 @@ export default function App() {
               type="button"
               onClick={handleGoogleSignIn}
               disabled={authLoading}
-              className="w-full min-h-[40px] px-3 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-medium text-slate-800 flex items-center justify-center gap-2 cursor-pointer"
+              className="btn w-full bg-white/10 text-white hover:bg-white/15 border border-white/10"
             >
-              <LogIn className="w-3.5 h-3.5 text-blue-700" aria-hidden="true" />
+              <LogIn className="w-4 h-4" aria-hidden="true" />
               <span>Connexion Google</span>
             </button>
           )}
         </div>
       </aside>
 
-      {/* Main Content Wrapper */}
-      <div className="flex-1 lg:pl-60 flex flex-col min-w-0">
-        {/* Top Bar (h-14 = 56px) */}
-        <header className="sticky top-0 z-20 h-14 bg-white/95 backdrop-blur-sm border-b border-slate-200 px-4 sm:px-6 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-2 min-w-0">
-            <span className="lg:hidden font-display text-base font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0">
-              ParcIT
-            </span>
-            <span
-              className="lg:hidden text-slate-300"
-              aria-hidden="true"
-            >
-              /
-            </span>
-            <h1 className="text-sm sm:text-base font-semibold text-slate-900 truncate">
-              {floorLabel}
-              <span className="hidden sm:inline font-normal text-slate-400">
-                {' '}
-                /{' '}
-                {activeTab === 'INVENTORY'
-                  ? 'Inventaire'
-                  : activeTab === 'POSTES'
-                    ? 'Postes'
-                    : 'Agents'}
-              </span>
-            </h1>
+      {/* Main */}
+      <div className="relative z-10 flex-1 lg:pl-64 flex flex-col min-w-0">
+        <header className="sticky top-0 z-20 bg-white/70 backdrop-blur-xl border-b border-slate-200/70">
+          <div className="h-16 px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-4 max-w-7xl mx-auto w-full">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="lg:hidden w-9 h-9 rounded-xl bg-linear-to-br from-indigo-500 to-sky-500 text-white flex items-center justify-center shrink-0">
+                <Building2 className="w-4 h-4" aria-hidden="true" />
+              </div>
+              <div className="min-w-0">
+                <h1 className="text-base sm:text-lg font-bold text-slate-900 truncate leading-tight">
+                  {floorLabel}
+                  <span className="font-medium text-slate-400"> · {TAB_LABEL[activeTab]}</span>
+                </h1>
+                <p className="hidden sm:block text-xs text-slate-500 truncate tabular-nums">
+                  {floorSubtitle}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              {!user && (
+                <span className="hidden md:inline-flex badge bg-amber-50 text-amber-700 ring-amber-600/25">
+                  Mode démo
+                </span>
+              )}
+              {user && (
+                <button
+                  type="button"
+                  onClick={() => void loadRemoteInventory()}
+                  disabled={dataLoading}
+                  aria-label="Actualiser les données"
+                  title="Actualiser"
+                  className="btn-icon"
+                >
+                  <RefreshCw className={`w-4 h-4 ${dataLoading ? 'animate-spin' : ''}`} aria-hidden="true" />
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={handlePrimaryAction}
+                title={`${primaryActionLabel} (N)`}
+                className="btn-primary"
+              >
+                <Plus className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span className="hidden sm:inline">{primaryActionLabel}</span>
+                <span className="sm:hidden">Ajouter</span>
+              </button>
+            </div>
           </div>
 
-          <button
-            type="button"
-            onClick={handlePrimaryAction}
-            className="min-h-[40px] px-3.5 sm:px-4 py-2 rounded-lg bg-blue-700 hover:bg-blue-800 text-white text-xs sm:text-sm font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
-          >
-            <Plus className="w-4 h-4 shrink-0" aria-hidden="true" />
-            <span>{primaryActionLabel}</span>
-          </button>
+          {/* Mobile floor chips */}
+          <div className="lg:hidden px-4 pb-3 overflow-x-auto no-scrollbar" aria-label="Sélecteur d’étages">
+            <div className="flex items-center gap-2 w-max">
+              {(['ALL', ...FLOOR_NUMBERS] as const).map((floor) => {
+                const active = selectedFloor === floor;
+                return (
+                  <button
+                    key={floor}
+                    type="button"
+                    onClick={() => setSelectedFloor(floor)}
+                    aria-pressed={active}
+                    className={`min-h-[36px] px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 transition-[background-color,color,box-shadow] duration-150 cursor-pointer active:scale-95 ${
+                      active
+                        ? 'bg-slate-900 text-white shadow-[0_6px_14px_-6px_rgb(15_23_42/0.6)]'
+                        : 'bg-white text-slate-600 ring-1 ring-slate-200'
+                    }`}
+                  >
+                    {floor === 'ALL' ? 'Global' : `Étage ${floor}`}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
         </header>
 
-        {/* Mobile Floor Strip (non-sticky so mobile sticky surfaces stay < 15% of viewport) */}
-        <div
-          className="lg:hidden bg-white border-b border-slate-200 px-4 py-2.5 overflow-x-auto no-scrollbar"
-          aria-label="Sélecteur d’étages mobile"
+        <main
+          key={`${activeTab}-${selectedFloor}`}
+          className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-7 pb-28 lg:pb-12 space-y-5 sm:space-y-6"
         >
-          <div className="flex items-center gap-2 w-max">
-            <button
-              type="button"
-              onClick={() => setSelectedFloor('ALL')}
-              className={`min-h-[40px] px-3.5 py-2 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                selectedFloor === 'ALL'
-                  ? 'bg-slate-900 text-white'
-                  : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-              }`}
-            >
-              Global
-            </button>
-            {FLOOR_NUMBERS.map((floor) => (
-              <button
-                key={floor}
-                type="button"
-                onClick={() => setSelectedFloor(floor)}
-                className={`min-h-[40px] px-3.5 py-2 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                  selectedFloor === floor
-                    ? 'bg-slate-900 text-white'
-                    : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-                }`}
-              >
-                Étage {floor}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        {/* Page Body */}
-        <main className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 py-5 sm:py-6 pb-24 lg:pb-10 space-y-6">
           {dataError && (
             <div
               role="alert"
-              className="p-3.5 rounded-xl border border-red-200 bg-red-50 text-sm text-red-700 flex items-center justify-between gap-3"
+              className="p-3.5 rounded-2xl border border-rose-200 bg-rose-50/90 text-sm text-rose-700 flex items-center justify-between gap-3 animate-fade-in"
             >
               <span>{dataError}</span>
-              <button
-                type="button"
-                onClick={() => setDataError(null)}
-                className="text-xs font-medium underline cursor-pointer shrink-0"
-              >
-                Fermer
-              </button>
+              <div className="flex items-center gap-3 shrink-0">
+                {user && (
+                  <button
+                    type="button"
+                    onClick={() => void loadRemoteInventory()}
+                    className="text-xs font-semibold underline cursor-pointer"
+                  >
+                    Réessayer
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setDataError(null)}
+                  className="text-xs font-medium underline cursor-pointer"
+                >
+                  Fermer
+                </button>
+              </div>
             </div>
           )}
 
           {dataLoading ? (
-            <div className="space-y-4" aria-busy="true">
-              <div className="h-28 rounded-xl bg-white border border-slate-200 animate-pulse" />
-              <div className="h-56 rounded-xl bg-white border border-slate-200 animate-pulse" />
+            <div className="space-y-4" aria-busy="true" aria-label="Chargement">
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+                {[0, 1, 2, 3].map((i) => (
+                  <div key={i} className="skeleton h-32" />
+                ))}
+              </div>
+              <div className="skeleton h-48" />
+              <div className="skeleton h-72" />
             </div>
           ) : (
             <>
@@ -726,10 +897,12 @@ export default function App() {
                       setSelectedFloor(floor);
                       setTypeFilter('ALL');
                       setStatusFilter('ALL');
+                      window.scrollTo({ top: 0, behavior: 'smooth' });
                     }}
                     onQuickFilter={(type, status) => {
                       setTypeFilter(type);
                       setStatusFilter(status);
+                      scrollToList();
                     }}
                   />
 
@@ -748,15 +921,9 @@ export default function App() {
                       setStatusFilter('ALL');
                       setSearchQuery('');
                     }}
-                    onAddEquipment={() =>
-                      setEquipmentModal({ open: true, item: null })
-                    }
-                    onEditEquipment={(item) =>
-                      setEquipmentModal({ open: true, item })
-                    }
-                    onDeleteEquipment={(item) =>
-                      setDeleteTarget({ kind: 'equipment', item })
-                    }
+                    onAddEquipment={() => setEquipmentModal({ open: true, item: null })}
+                    onEditEquipment={(item) => setEquipmentModal({ open: true, item })}
+                    onDeleteEquipment={(item) => setDeleteTarget({ kind: 'equipment', item })}
                   />
                 </>
               )}
@@ -767,16 +934,10 @@ export default function App() {
                   workstations={inventory.workstations}
                   agents={inventory.agents}
                   equipment={inventory.equipment}
-                  onAddWorkstation={() =>
-                    setWorkstationModal({ open: true, item: null })
-                  }
-                  onEditWorkstation={(item) =>
-                    setWorkstationModal({ open: true, item })
-                  }
+                  onAddWorkstation={() => setWorkstationModal({ open: true, item: null })}
+                  onEditWorkstation={(item) => setWorkstationModal({ open: true, item })}
                   onToggleOccupancy={handleToggleWorkstationOccupancy}
-                  onDeleteWorkstation={(item) =>
-                    setDeleteTarget({ kind: 'workstation', item })
-                  }
+                  onDeleteWorkstation={(item) => setDeleteTarget({ kind: 'workstation', item })}
                 />
               )}
 
@@ -788,9 +949,7 @@ export default function App() {
                   equipment={inventory.equipment}
                   onAddAgent={() => setAgentModal({ open: true, item: null })}
                   onEditAgent={(item) => setAgentModal({ open: true, item })}
-                  onDeleteAgent={(item) =>
-                    setDeleteTarget({ kind: 'agent', item })
-                  }
+                  onDeleteAgent={(item) => setDeleteTarget({ kind: 'agent', item })}
                 />
               )}
             </>
@@ -798,54 +957,37 @@ export default function App() {
         </main>
       </div>
 
-      {/* Mobile Bottom Navigation Bar (h-[60px] — keeps sticky total at 116px <= 15% of 844px) */}
+      {/* Mobile bottom navigation */}
       <nav
         aria-label="Navigation mobile"
-        className="lg:hidden fixed bottom-0 left-0 right-0 z-30 h-[60px] bg-white/95 backdrop-blur-md border-t border-slate-200 grid grid-cols-4 items-center"
+        className="lg:hidden fixed bottom-3 left-3 right-3 z-30 h-16 rounded-2xl bg-slate-900/90 backdrop-blur-xl shadow-[0_16px_40px_-12px_rgb(15_23_42/0.6)] ring-1 ring-white/10 grid grid-cols-4 items-center px-1.5"
+        style={{ marginBottom: 'env(safe-area-inset-bottom)' }}
       >
-        <button
-          type="button"
-          onClick={() => setActiveTab('INVENTORY')}
-          className={`h-full flex flex-col items-center justify-center gap-0.5 cursor-pointer ${
-            activeTab === 'INVENTORY' ? 'text-blue-700' : 'text-slate-500'
-          }`}
-        >
-          <Monitor className="w-5 h-5" aria-hidden="true" />
-          <span className="text-[11px] font-medium">Inventaire</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveTab('POSTES')}
-          className={`h-full flex flex-col items-center justify-center gap-0.5 cursor-pointer ${
-            activeTab === 'POSTES' ? 'text-blue-700' : 'text-slate-500'
-          }`}
-        >
-          <LayoutGrid className="w-5 h-5" aria-hidden="true" />
-          <span className="text-[11px] font-medium">Postes</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveTab('AGENTS')}
-          className={`h-full flex flex-col items-center justify-center gap-0.5 cursor-pointer ${
-            activeTab === 'AGENTS' ? 'text-blue-700' : 'text-slate-500'
-          }`}
-        >
-          <Users className="w-5 h-5" aria-hidden="true" />
-          <span className="text-[11px] font-medium">Agents</span>
-        </button>
+        {NAV_ITEMS.map(({ tab, label, icon: Icon }) => {
+          const active = activeTab === tab;
+          return (
+            <button
+              key={tab}
+              type="button"
+              onClick={() => setActiveTab(tab)}
+              aria-current={active ? 'page' : undefined}
+              className={`h-[52px] mx-0.5 rounded-xl flex flex-col items-center justify-center gap-0.5 cursor-pointer transition-colors duration-150 ${
+                active ? 'bg-white/10 text-white' : 'text-slate-400'
+              }`}
+            >
+              <Icon className={`w-5 h-5 ${active ? 'text-indigo-300' : ''}`} aria-hidden="true" />
+              <span className="text-[11px] font-medium">{label}</span>
+            </button>
+          );
+        })}
 
         <button
           type="button"
           onClick={() => {
-            if (user) {
-              void handleSignOut();
-            } else {
-              void handleGoogleSignIn();
-            }
+            if (user) void handleSignOut();
+            else void handleGoogleSignIn();
           }}
-          className="h-full flex flex-col items-center justify-center gap-0.5 text-slate-500 cursor-pointer"
+          className="h-[52px] mx-0.5 rounded-xl flex flex-col items-center justify-center gap-0.5 text-slate-400 cursor-pointer"
         >
           {user ? (
             <>
@@ -910,6 +1052,8 @@ export default function App() {
           onConfirm={handleConfirmDelete}
         />
       )}
+
+      <Toaster toasts={toasts} onDismiss={dismissToast} />
     </div>
   );
 }

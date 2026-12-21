@@ -1,4 +1,4 @@
-import { Pencil, Plus, RotateCcw, Search, Trash2 } from 'lucide-react';
+import { PackageSearch, Pencil, Plus, RotateCcw, Search, Trash2, X } from 'lucide-react';
 import {
   EQUIPMENT_STATUSES,
   EQUIPMENT_STATUS_LABELS,
@@ -11,6 +11,7 @@ import {
   type EquipmentType,
   type Workstation,
 } from '../types/inventory.ts';
+import { Avatar, EmptyState, StatusBadge } from './ui.tsx';
 
 interface EquipmentTableProps {
   items: EquipmentItem[];
@@ -27,13 +28,6 @@ interface EquipmentTableProps {
   onEditEquipment: (item: EquipmentItem) => void;
   onDeleteEquipment: (item: EquipmentItem) => void;
 }
-
-const STATUS_STYLE: Record<EquipmentStatus, string> = {
-  PRODUCTION: 'text-emerald-700 font-medium',
-  STOCK: 'text-blue-700 font-medium',
-  PANNE: 'text-red-700 font-medium',
-  NOUVEAU: 'text-amber-700 font-medium',
-};
 
 export function EquipmentTable({
   items,
@@ -57,16 +51,15 @@ export function EquipmentTable({
 
   return (
     <section
-      className="bg-white border border-slate-200 rounded-xl overflow-hidden"
+      id="equipment-list"
+      className="card overflow-hidden scroll-mt-20 animate-fade-up"
       aria-label="Liste du matériel"
     >
       {/* Toolbar */}
-      <div className="p-4 sm:p-5 border-b border-slate-200 space-y-3">
+      <div className="p-4 sm:p-5 border-b border-slate-100 space-y-3.5">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
-            <h2 className="text-sm font-semibold text-slate-900">
-              Inventaire du matériel
-            </h2>
+            <h2 className="text-base font-semibold text-slate-900">Inventaire du matériel</h2>
             <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
               {items.length} élément{items.length > 1 ? 's' : ''} affiché
               {items.length > 1 ? 's' : ''}
@@ -79,31 +72,37 @@ export function EquipmentTable({
               aria-hidden="true"
             />
             <input
+              id="equipment-search"
               type="search"
               value={searchQuery}
               onChange={(e) => onSearchQueryChange(e.target.value)}
-              placeholder="N° PC, série, modèle ou agent..."
+              placeholder="N° PC, série, modèle ou agent…"
               aria-label="Rechercher du matériel"
-              className="w-full min-h-[40px] pl-9 pr-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-lg text-slate-900 placeholder:text-slate-400 focus:outline-none focus:bg-white focus:border-blue-600 focus:ring-2 focus:ring-blue-600/15"
+              className="input pl-9 pr-16 bg-slate-50/80 focus:bg-white"
             />
+            {searchQuery ? (
+              <button
+                type="button"
+                onClick={() => onSearchQueryChange('')}
+                aria-label="Effacer la recherche"
+                className="absolute right-2 top-1/2 -translate-y-1/2 w-7 h-7 rounded-lg inline-flex items-center justify-center text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
+            ) : (
+              <span className="kbd absolute right-2.5 top-1/2 -translate-y-1/2 hidden sm:inline-flex">/</span>
+            )}
           </div>
         </div>
 
-        {/* Segmented Type & Status Filters */}
+        {/* Filters */}
         <div className="flex flex-wrap items-center gap-2">
-          <div
-            className="inline-flex items-center p-0.5 bg-slate-100 rounded-lg"
-            role="group"
-            aria-label="Filtrer par catégorie"
-          >
+          <div className="seg overflow-x-auto max-w-full no-scrollbar" role="group" aria-label="Filtrer par catégorie">
             <button
               type="button"
               onClick={() => onTypeFilterChange('ALL')}
-              className={`min-h-[34px] px-3 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                typeFilter === 'ALL'
-                  ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
+              aria-pressed={typeFilter === 'ALL'}
+              className={`seg-btn ${typeFilter === 'ALL' ? 'seg-btn-active' : ''}`}
             >
               Tous types
             </button>
@@ -112,30 +111,20 @@ export function EquipmentTable({
                 key={type}
                 type="button"
                 onClick={() => onTypeFilterChange(type)}
-                className={`min-h-[34px] px-3 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  typeFilter === type
-                    ? 'bg-white text-slate-900 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
+                aria-pressed={typeFilter === type}
+                className={`seg-btn ${typeFilter === type ? 'seg-btn-active' : ''}`}
               >
                 {EQUIPMENT_TYPE_PLURALS[type]}
               </button>
             ))}
           </div>
 
-          <div
-            className="inline-flex items-center p-0.5 bg-slate-100 rounded-lg overflow-x-auto max-w-full no-scrollbar"
-            role="group"
-            aria-label="Filtrer par statut"
-          >
+          <div className="seg overflow-x-auto max-w-full no-scrollbar" role="group" aria-label="Filtrer par statut">
             <button
               type="button"
               onClick={() => onStatusFilterChange('ALL')}
-              className={`min-h-[34px] px-3 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                statusFilter === 'ALL'
-                  ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
+              aria-pressed={statusFilter === 'ALL'}
+              className={`seg-btn ${statusFilter === 'ALL' ? 'seg-btn-active' : ''}`}
             >
               Tous statuts
             </button>
@@ -144,11 +133,8 @@ export function EquipmentTable({
                 key={status}
                 type="button"
                 onClick={() => onStatusFilterChange(status)}
-                className={`min-h-[34px] px-3 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  statusFilter === status
-                    ? 'bg-white text-slate-900 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
+                aria-pressed={statusFilter === status}
+                className={`seg-btn ${statusFilter === status ? 'seg-btn-active' : ''}`}
               >
                 {EQUIPMENT_STATUS_LABELS[status]}
               </button>
@@ -159,7 +145,7 @@ export function EquipmentTable({
             <button
               type="button"
               onClick={onResetFilters}
-              className="min-h-[34px] px-2.5 py-1 text-xs font-medium text-slate-600 hover:text-slate-900 inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+              className="min-h-[34px] px-2.5 py-1 rounded-lg text-xs font-medium text-indigo-600 hover:bg-indigo-50 inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer animate-fade-in"
             >
               <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
               <span>Réinitialiser</span>
@@ -168,45 +154,35 @@ export function EquipmentTable({
         </div>
       </div>
 
-      {/* Empty State */}
       {items.length === 0 ? (
-        <div className="px-6 py-12 text-center">
-          <p className="text-sm font-medium text-slate-900">
-            Aucun matériel trouvé
-          </p>
-          <p className="text-xs text-slate-500 mt-1">
-            {hasFilters
+        <EmptyState
+          icon={<PackageSearch className="w-6 h-6" aria-hidden="true" />}
+          title="Aucun matériel trouvé"
+          description={
+            hasFilters
               ? 'Aucun équipement ne correspond aux filtres sélectionnés.'
-              : 'Ajoutez un premier PC, écran ou casque sur cet étage.'}
-          </p>
-          <div className="mt-4 flex items-center justify-center gap-2">
-            {hasFilters ? (
-              <button
-                type="button"
-                onClick={onResetFilters}
-                className="min-h-[40px] px-4 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-medium text-slate-800 cursor-pointer"
-              >
+              : 'Ajoutez un premier PC, écran ou casque sur cet étage.'
+          }
+          action={
+            hasFilters ? (
+              <button type="button" onClick={onResetFilters} className="btn-secondary">
                 Effacer les filtres
               </button>
             ) : (
-              <button
-                type="button"
-                onClick={onAddEquipment}
-                className="min-h-[40px] px-4 py-2 rounded-lg bg-blue-700 hover:bg-blue-800 text-xs font-medium text-white inline-flex items-center gap-1.5 cursor-pointer"
-              >
+              <button type="button" onClick={onAddEquipment} className="btn-primary">
                 <Plus className="w-4 h-4" aria-hidden="true" />
                 <span>Ajouter matériel</span>
               </button>
-            )}
-          </div>
-        </div>
+            )
+          }
+        />
       ) : (
         <>
-          {/* Desktop Table */}
+          {/* Desktop table */}
           <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-left border-collapse">
               <thead>
-                <tr className="border-b border-slate-200 bg-slate-50/70 text-xs font-medium text-slate-500">
+                <tr className="border-b border-slate-100 bg-slate-50/60 text-[11px] uppercase tracking-wide font-semibold text-slate-500">
                   <th className="py-3 px-5">Numéro</th>
                   <th className="py-3 px-4">Matériel</th>
                   <th className="py-3 px-4">Statut</th>
@@ -215,16 +191,15 @@ export function EquipmentTable({
                   <th className="py-3 px-5 text-right">Actions</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-200 text-sm">
+              <tbody className="divide-y divide-slate-100 text-sm">
                 {items.map((item) => {
                   const agent = item.agentId ? agentById.get(item.agentId) : null;
-                  const ws = item.workstationId
-                    ? wsById.get(item.workstationId)
-                    : null;
+                  const ws = item.workstationId ? wsById.get(item.workstationId) : null;
                   return (
                     <tr
                       key={item.id}
-                      className="hover:bg-slate-50/70 transition-colors"
+                      onDoubleClick={() => onEditEquipment(item)}
+                      className="group hover:bg-indigo-50/40 transition-colors"
                     >
                       <td className="py-3 px-5 whitespace-nowrap">
                         <div className="font-mono font-semibold text-slate-900 text-xs">
@@ -246,45 +221,39 @@ export function EquipmentTable({
                           </div>
                         )}
                       </td>
-                      <td className="py-3 px-4 whitespace-nowrap text-xs">
-                        <span className={STATUS_STYLE[item.status]}>
-                          {EQUIPMENT_STATUS_LABELS[item.status]}
-                        </span>
+                      <td className="py-3 px-4 whitespace-nowrap">
+                        <StatusBadge status={item.status} />
                       </td>
                       <td className="py-3 px-4 whitespace-nowrap text-xs text-slate-600 tabular-nums">
                         <span>Étage {item.floorNumber}</span>
                         {ws && (
                           <>
-                            <span aria-hidden="true"> · </span>
-                            <span className="font-mono font-medium text-slate-900">
-                              {ws.code}
-                            </span>
+                            <span aria-hidden="true" className="text-slate-300"> · </span>
+                            <span className="font-mono font-medium text-slate-900">{ws.code}</span>
                           </>
                         )}
                       </td>
                       <td className="py-3 px-4 whitespace-nowrap">
                         {agent ? (
-                          <div>
-                            <div className="text-sm font-medium text-slate-900">
-                              {agent.fullName}
-                            </div>
-                            <div className="text-xs font-mono text-slate-400">
-                              {agent.matricule}
+                          <div className="flex items-center gap-2.5">
+                            <Avatar name={agent.fullName} size="sm" />
+                            <div>
+                              <div className="text-sm font-medium text-slate-900">{agent.fullName}</div>
+                              <div className="text-[11px] font-mono text-slate-400">{agent.matricule}</div>
                             </div>
                           </div>
                         ) : (
-                          <span className="text-xs text-slate-400">
-                            Non affecté
-                          </span>
+                          <span className="text-xs text-slate-400">Non affecté</span>
                         )}
                       </td>
                       <td className="py-2.5 px-5 text-right whitespace-nowrap">
-                        <div className="inline-flex items-center gap-1">
+                        <div className="inline-flex items-center gap-1 opacity-70 group-hover:opacity-100 transition-opacity">
                           <button
                             type="button"
                             onClick={() => onEditEquipment(item)}
                             aria-label={`Modifier ${item.assetNumber}`}
-                            className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-md text-slate-500 hover:text-slate-900 hover:bg-slate-100 transition-colors cursor-pointer"
+                            title="Modifier"
+                            className="btn-icon"
                           >
                             <Pencil className="w-4 h-4" aria-hidden="true" />
                           </button>
@@ -292,7 +261,8 @@ export function EquipmentTable({
                             type="button"
                             onClick={() => onDeleteEquipment(item)}
                             aria-label={`Supprimer ${item.assetNumber}`}
-                            className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-md text-slate-500 hover:text-red-700 hover:bg-red-50 transition-colors cursor-pointer"
+                            title="Supprimer"
+                            className="btn-icon-danger"
                           >
                             <Trash2 className="w-4 h-4" aria-hidden="true" />
                           </button>
@@ -305,36 +275,35 @@ export function EquipmentTable({
             </table>
           </div>
 
-          {/* Mobile Card List (Zero Horizontal Overflow) */}
-          <div className="md:hidden divide-y divide-slate-200">
+          {/* Mobile cards */}
+          <div className="md:hidden divide-y divide-slate-100">
             {items.map((item) => {
               const agent = item.agentId ? agentById.get(item.agentId) : null;
               const ws = item.workstationId ? wsById.get(item.workstationId) : null;
               return (
-                <div key={item.id} className="p-4 space-y-2">
+                <div key={item.id} className="p-4 space-y-2.5">
                   <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2 text-xs">
-                        <span className="font-mono font-semibold text-slate-900">
+                    <button
+                      type="button"
+                      onClick={() => onEditEquipment(item)}
+                      className="min-w-0 text-left cursor-pointer"
+                    >
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono text-xs font-semibold text-slate-900">
                           {item.assetNumber}
                         </span>
-                        <span aria-hidden="true" className="text-slate-300">
-                          ·
-                        </span>
-                        <span className={STATUS_STYLE[item.status]}>
-                          {EQUIPMENT_STATUS_LABELS[item.status]}
-                        </span>
+                        <StatusBadge status={item.status} />
                       </div>
-                      <p className="text-sm font-medium text-slate-900 mt-1 truncate">
+                      <p className="text-sm font-medium text-slate-900 mt-1.5 truncate">
                         {EQUIPMENT_TYPE_LABELS[item.type]} — {item.brandModel}
                       </p>
-                    </div>
-                    <div className="flex items-center gap-1 shrink-0">
+                    </button>
+                    <div className="flex items-center shrink-0">
                       <button
                         type="button"
                         onClick={() => onEditEquipment(item)}
                         aria-label={`Modifier ${item.assetNumber}`}
-                        className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 cursor-pointer"
+                        className="btn-icon min-h-[44px] min-w-[44px]"
                       >
                         <Pencil className="w-4 h-4" aria-hidden="true" />
                       </button>
@@ -342,7 +311,7 @@ export function EquipmentTable({
                         type="button"
                         onClick={() => onDeleteEquipment(item)}
                         aria-label={`Supprimer ${item.assetNumber}`}
-                        className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-lg text-slate-500 hover:text-red-700 hover:bg-red-50 cursor-pointer"
+                        className="btn-icon-danger min-h-[44px] min-w-[44px]"
                       >
                         <Trash2 className="w-4 h-4" aria-hidden="true" />
                       </button>
@@ -350,17 +319,15 @@ export function EquipmentTable({
                   </div>
 
                   <div className="text-xs text-slate-500 flex flex-wrap items-center gap-x-2 gap-y-1">
-                    <span>Étage {item.floorNumber}</span>
+                    <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700">
+                      Étage {item.floorNumber}
+                    </span>
                     {ws && (
-                      <>
-                        <span aria-hidden="true">·</span>
-                        <span className="font-mono text-slate-700">
-                          Poste {ws.code}
-                        </span>
-                      </>
+                      <span className="px-2 py-0.5 rounded-md bg-slate-100 font-mono text-slate-700">
+                        {ws.code}
+                      </span>
                     )}
-                    <span aria-hidden="true">·</span>
-                    <span>
+                    <span className="truncate">
                       {agent ? `${agent.fullName} (${agent.matricule})` : 'Non affecté'}
                     </span>
                   </div>
