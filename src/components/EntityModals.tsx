@@ -17,6 +17,7 @@ import {
   validateEquipmentInput,
   validateWorkstationInput,
 } from '../utils/inventoryStats.ts';
+import { HP_MODELS } from '../lib/assetCodes.ts';
 import type {
   AgentPayload,
   EquipmentPayload,
@@ -28,10 +29,10 @@ interface ModalShellProps {
   subtitle?: string;
   onClose: () => void;
   children: React.ReactNode;
-  size?: 'md' | 'sm';
+  size?: 'md' | 'sm' | 'lg';
 }
 
-function ModalShell({ title, subtitle, onClose, children, size = 'md' }: ModalShellProps) {
+export function ModalShell({ title, subtitle, onClose, children, size = 'md' }: ModalShellProps) {
   const panelRef = useRef<HTMLDivElement>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
@@ -96,7 +97,7 @@ function ModalShell({ title, subtitle, onClose, children, size = 'md' }: ModalSh
         ref={panelRef}
         tabIndex={-1}
         className={`relative w-full ${
-          size === 'sm' ? 'sm:max-w-md' : 'sm:max-w-lg'
+          size === 'sm' ? 'sm:max-w-md' : size === 'lg' ? 'sm:max-w-3xl' : 'sm:max-w-lg'
         } bg-white rounded-t-3xl sm:rounded-2xl max-h-[92vh] flex flex-col overflow-hidden shadow-[0_30px_80px_-20px_rgb(15_23_42/0.45)] ring-1 ring-slate-900/5 animate-sheet-up sm:animate-pop-in focus:outline-none`}
       >
         <div className="sm:hidden mx-auto mt-2.5 h-1.5 w-10 rounded-full bg-slate-200" aria-hidden="true" />
@@ -328,9 +329,15 @@ export function EquipmentModal({
             type="text"
             value={brandModel}
             onChange={(e) => setBrandModel(e.target.value)}
-            placeholder="ex: Dell OptiPlex 7010"
+            placeholder="ex: HP EliteBook 840 G6"
+            list="eq-model-suggestions"
             className="input"
           />
+          <datalist id="eq-model-suggestions">
+            {HP_MODELS[type].map((model) => (
+              <option key={model} value={model} />
+            ))}
+          </datalist>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">

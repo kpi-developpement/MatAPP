@@ -8,6 +8,7 @@ import {
   Monitor,
   Plus,
   RefreshCw,
+  ScanLine,
   Users,
 } from 'lucide-react';
 import {
@@ -59,6 +60,7 @@ import {
   EquipmentModal,
   WorkstationModal,
 } from './components/EntityModals.tsx';
+import { ScanModal } from './components/ScanModal.tsx';
 import { Avatar, Toaster, isTypingTarget, type ToastItem } from './components/ui.tsx';
 
 type NavTab = 'INVENTORY' | 'POSTES' | 'AGENTS';
@@ -102,6 +104,7 @@ export default function App() {
   const [authReady, setAuthReady] = useState(false);
   const [authNotice, setAuthNotice] = useState<string | null>(null);
   const [passwordModalOpen, setPasswordModalOpen] = useState(false);
+  const [scanOpen, setScanOpen] = useState(false);
 
   const [inventory, setInventory] = useState<InventorySnapshot>(EMPTY_INVENTORY);
   const [dataLoading, setDataLoading] = useState(false);
@@ -207,6 +210,7 @@ export default function App() {
     setAgentModal({ open: false, item: null });
     setDeleteTarget(null);
     setPasswordModalOpen(false);
+    setScanOpen(false);
     setDataError(null);
   }, []);
 
@@ -304,6 +308,22 @@ export default function App() {
       setEquipmentModal({ open: false, item: null });
     } finally {
       setSaving(false);
+    }
+  };
+
+  // Photo scan: creates the item, or updates it when the number already exists
+  const handleScanSave = async (payload: EquipmentPayload, existing: EquipmentItem | null) => {
+    if (existing) {
+      const updated = await apiUpdateEquipment(existing.id, payload);
+      setInventory((prev) => ({
+        ...prev,
+        equipment: prev.equipment.map((e) => (e.id === updated.id ? updated : e)),
+      }));
+      notify(`Matériel ${payload.assetNumber} mis à jour.`);
+    } else {
+      const created = await apiCreateEquipment(payload);
+      setInventory((prev) => ({ ...prev, equipment: [created, ...prev.equipment] }));
+      notify(`Matériel ${payload.assetNumber} ajouté.`);
     }
   };
 
@@ -452,7 +472,8 @@ export default function App() {
     workstationModal.open ||
     agentModal.open ||
     deleteTarget !== null ||
-    passwordModalOpen;
+    passwordModalOpen ||
+    scanOpen;
   const inApp = Boolean(user);
 
   // Keyboard shortcuts: N = new, / = search, 0 = global, 1-6 = floors, I/P/A = tabs
@@ -465,6 +486,9 @@ export default function App() {
       if (key === 'n') {
         e.preventDefault();
         handlePrimaryAction();
+      } else if (key === 's') {
+        e.preventDefault();
+        setScanOpen(true);
       } else if (key === '/') {
         const input = document.getElementById(
           activeTab === 'AGENTS' ? 'agents-search' : 'equipment-search',
@@ -630,6 +654,7 @@ export default function App() {
               <Keyboard className="w-3.5 h-3.5" aria-hidden="true" /> Raccourcis
             </p>
             <p className="flex justify-between"><span>Ajouter</span><span className="kbd border-white/10 bg-white/5 text-slate-400">N</span></p>
+            <p className="flex justify-between"><span>Scanner une étiquette</span><span className="kbd border-white/10 bg-white/5 text-slate-400">S</span></p>
             <p className="flex justify-between"><span>Rechercher</span><span className="kbd border-white/10 bg-white/5 text-slate-400">/</span></p>
             <p className="flex justify-between"><span>Étage 1–6 · global</span><span className="kbd border-white/10 bg-white/5 text-slate-400">1–6 · 0</span></p>
           </div>
@@ -704,6 +729,16 @@ export default function App() {
                 className="btn-icon"
               >
                 <RefreshCw className={`w-4 h-4 ${dataLoading ? 'animate-spin' : ''}`} aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setScanOpen(true)}
+                title="Scanner une étiquette (S)"
+                aria-label="Scanner une étiquette"
+                className="btn-secondary"
+              >
+                <ScanLine className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span className="hidden sm:inline">Scanner</span>
               </button>
               <button
                 type="button"
@@ -935,6 +970,15 @@ export default function App() {
           deleting={saving}
           onCancel={() => setDeleteTarget(null)}
           onConfirm={handleConfirmDelete}
+        />
+      )}
+
+      {scanOpen && (
+        <ScanModal
+          equipment={inventory.equipment}
+          defaultFloor={defaultFloorForForm}
+          onClose={() => setScanOpen(false)}
+          onSave={handleScanSave}
         />
       )}
 

@@ -4,11 +4,41 @@ import fs from 'fs';
 import path from 'path';
 import {defineConfig} from 'vite';
 
+// Copies the OCR engine (Tesseract worker, WASM core, English model) from
+// node_modules into public/tesseract so label scanning works fully offline.
+function copyTesseractAssets() {
+  const files: [string, string][] = [
+    ['node_modules/tesseract.js/dist/worker.min.js', 'worker.min.js'],
+    ['node_modules/@tesseract.js-data/eng/4.0.0_best_int/eng.traineddata.gz', 'lang/eng.traineddata.gz'],
+    ...['tesseract-core-lstm', 'tesseract-core-simd-lstm', 'tesseract-core-relaxedsimd-lstm'].flatMap(
+      (name): [string, string][] => [
+        [`node_modules/tesseract.js-core/${name}.wasm.js`, `core/${name}.wasm.js`],
+        [`node_modules/tesseract.js-core/${name}.js`, `core/${name}.js`],
+        [`node_modules/tesseract.js-core/${name}.wasm`, `core/${name}.wasm`],
+      ],
+    ),
+  ];
+  return {
+    name: 'copy-tesseract-assets',
+    buildStart(): void {
+      for (const [from, to] of files) {
+        const src = path.resolve(__dirname, from);
+        const dest = path.resolve(__dirname, 'public/tesseract', to);
+        if (!fs.existsSync(src)) continue;
+        if (fs.existsSync(dest) && fs.statSync(dest).size === fs.statSync(src).size) continue;
+        fs.mkdirSync(path.dirname(dest), {recursive: true});
+        fs.copyFileSync(src, dest);
+      }
+    },
+  };
+}
+
 export default defineConfig(() => {
   return {
     plugins: [
       react(),
       tailwindcss(),
+      copyTesseractAssets(),
       // Copies src/assets into dist/ so root-relative URLs like
       // "/src/assets/images/..." (e.g. generate_image output) still resolve
       // in production builds. Do not remove.
@@ -31,7 +61,7 @@ export default defineConfig(() => {
     // Pre-bundle pre-installed React hook libraries at boot so lazy discovery
     // with HMR disabled cannot split React across mismatched .vite/deps hashes.
     optimizeDeps: {
-      include: ['react', 'react-dom', 'react-dom/client', 'lucide-react'],
+      include: ['react', 'react-dom', 'react-dom/client', 'lucide-react', 'tesseract.js'],
     },
     resolve: {
       dedupe: ['react', 'react-dom'],
