@@ -14,6 +14,7 @@ import {
   recordLoginFailure,
   requireAuth,
   setSessionCookie,
+  setStoredSessionSecret,
   verifyPassword,
   type AuthRequest,
 } from './src/middleware/auth.ts';
@@ -30,6 +31,7 @@ import {
   ensureSchema,
   findAccountByUsername,
   getFullInventory,
+  getOrCreateSetting,
   updateAccountPassword,
   updateAgentRecord,
   updateEquipmentRecord,
@@ -46,9 +48,15 @@ const __dirname = path.dirname(__filename);
 
 const MIN_PASSWORD_LENGTH = 8;
 
+// Default first account, used when ADMIN_USERNAME / ADMIN_PASSWORD are not set.
+// Change the password from the app (key icon) right after the first login.
+const DEFAULT_ADMIN_USERNAME = 'admin';
+const DEFAULT_ADMIN_PASSWORD = 'Admin@2763';
+
 /**
- * Creates the tables, the first admin account (from ADMIN_USERNAME /
- * ADMIN_PASSWORD) and the demo inventory. Retries while the database starts.
+ * Creates the tables, the session secret, the first admin account
+ * (ADMIN_USERNAME / ADMIN_PASSWORD, or the defaults above) and the demo
+ * inventory. Retries while the database starts.
  */
 async function bootstrapDatabase(): Promise<void> {
   for (let attempt = 1; ; attempt++) {
@@ -62,21 +70,29 @@ async function bootstrapDatabase(): Promise<void> {
     }
   }
 
+  setStoredSessionSecret(
+    await getOrCreateSetting('session_secret', () => crypto.randomBytes(32).toString('hex')),
+  );
+
   if ((await countAccounts()) === 0) {
-    const username = (process.env.ADMIN_USERNAME || 'admin').trim().toLowerCase();
-    let password = process.env.ADMIN_PASSWORD || '';
+    const username = (process.env.ADMIN_USERNAME || DEFAULT_ADMIN_USERNAME)
+      .trim()
+      .toLowerCase();
+    let password = process.env.ADMIN_PASSWORD || DEFAULT_ADMIN_PASSWORD;
     if (password.length < MIN_PASSWORD_LENGTH) {
-      password = crypto.randomBytes(9).toString('base64url');
       console.warn(
-        `[auth] ADMIN_PASSWORD absent ou trop court (min ${MIN_PASSWORD_LENGTH}). Mot de passe généré pour "${username}" : ${password}`,
+        `[auth] ADMIN_PASSWORD trop court (min ${MIN_PASSWORD_LENGTH}) : mot de passe par défaut utilisé.`,
       );
+      password = DEFAULT_ADMIN_PASSWORD;
     }
     await createAccount({
       username,
       displayName: 'Administrateur',
       passwordHash: await hashPassword(password),
     });
-    console.log(`[auth] Compte administrateur "${username}" créé.`);
+    console.log(
+      `[auth] Compte "${username}" créé. Changez son mot de passe après la première connexion.`,
+    );
   }
 
   await ensureInitialSeed();

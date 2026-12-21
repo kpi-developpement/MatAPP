@@ -30,10 +30,10 @@ services:
       - SQL_USER=${SQL_USER:-postgres}
       - SQL_PASSWORD=${SQL_PASSWORD:-password}
       - SQL_DB_NAME=${SQL_DB_NAME:-matapp_db}
-      # Login : compte admin cree au 1er demarrage (si aucun compte n'existe)
-      - ADMIN_USERNAME=${ADMIN_USERNAME:-admin}
+      # Optionnel. Sans .env : compte admin / Admin@2763 cree au 1er demarrage,
+      # et la cle des sessions est generee puis gardee en base.
+      - ADMIN_USERNAME=${ADMIN_USERNAME:-}
       - ADMIN_PASSWORD=${ADMIN_PASSWORD:-}
-      # Cle de signature des sessions (min 16 caracteres)
       - SESSION_SECRET=${SESSION_SECRET:-}
     ports:
       - "2763:2763"

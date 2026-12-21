@@ -39,19 +39,19 @@ export function burnPasswordCheck(password: string): Promise<boolean> {
 export const SESSION_COOKIE = 'parcit_session';
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000; // 12 h
 
-let secretWarningShown = false;
-const fallbackSecret = crypto.randomBytes(32).toString('hex');
+// SESSION_SECRET from the environment wins; otherwise the server loads a
+// secret generated once and stored in the database (see setStoredSessionSecret).
+let storedSecret: string | null = null;
+const processSecret = crypto.randomBytes(32).toString('hex');
+
+export function setStoredSessionSecret(secret: string): void {
+  storedSecret = secret;
+}
 
 function sessionSecret(): string {
   const secret = process.env.SESSION_SECRET;
   if (secret && secret.length >= 16) return secret;
-  if (!secretWarningShown) {
-    secretWarningShown = true;
-    console.warn(
-      '[auth] SESSION_SECRET absent ou trop court : secret aléatoire utilisé, les sessions seront perdues au redémarrage.',
-    );
-  }
-  return fallbackSecret;
+  return storedSecret ?? processSecret;
 }
 
 function sign(payload: string): string {

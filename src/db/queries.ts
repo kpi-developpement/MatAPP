@@ -32,6 +32,10 @@ function sanitizeDbError(context: string, error: unknown): never {
 // Idempotent: creates the tables on a fresh database and leaves existing
 // ones untouched, so the app works with or without docker/db/init.sql.
 const SCHEMA_SQL = `
+CREATE TABLE IF NOT EXISTS "app_settings" (
+  "key" text PRIMARY KEY NOT NULL,
+  "value" text NOT NULL
+);
 CREATE TABLE IF NOT EXISTS "accounts" (
   "id" serial PRIMARY KEY NOT NULL,
   "username" text NOT NULL,
@@ -80,6 +84,22 @@ CREATE TABLE IF NOT EXISTS "equipment" (
 
 export async function ensureSchema(): Promise<void> {
   await pool.query(SCHEMA_SQL);
+}
+
+/** Returns the stored value for key, storing `create()` first if missing. */
+export async function getOrCreateSetting(
+  key: string,
+  create: () => string,
+): Promise<string> {
+  await pool.query(
+    'INSERT INTO "app_settings" ("key", "value") VALUES ($1, $2) ON CONFLICT ("key") DO NOTHING',
+    [key, create()],
+  );
+  const result = await pool.query<{ value: string }>(
+    'SELECT "value" FROM "app_settings" WHERE "key" = $1',
+    [key],
+  );
+  return result.rows[0].value;
 }
 
 /* ---------- Accounts ---------- */
