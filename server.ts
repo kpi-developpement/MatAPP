@@ -65,7 +65,8 @@ async function bootstrapDatabase(): Promise<void> {
       break;
     } catch (error) {
       if (attempt >= 30) throw error;
-      console.log(`[db] Base indisponible, nouvel essai (${attempt}/30)…`);
+      const reason = error instanceof Error ? error.message : String(error);
+      console.log(`[db] Base indisponible (${reason}), nouvel essai (${attempt}/30)…`);
       await new Promise((r) => setTimeout(r, 2000));
     }
   }
