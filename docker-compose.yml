@@ -17,11 +17,13 @@ services:
       retries: 10
     restart: unless-stopped
 
-  # IA locale pour lire les photos (gratuit, sans cle API). Le modele est
-  # telecharge automatiquement au 1er demarrage de l'app (~3 Go, une fois).
+  # IA locale pour lire les photos (gratuit, sans cle API). Optionnelle :
+  # demarree seulement avec  docker compose --profile ia up -d
+  # (~6 Go de disque : image Ollama + modele telecharge au 1er demarrage).
   matapp-ollama:
     image: ollama/ollama:latest
     container_name: matapp-ollama
+    profiles: ["ia"]
     # Pas de port publie : l'app le joint via le reseau Docker (matapp-ollama:11434)
     volumes:
       - matapp_ollama:/root/.ollama
