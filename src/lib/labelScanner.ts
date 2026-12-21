@@ -1,5 +1,5 @@
 import type { Worker } from 'tesseract.js';
-import { parseAssetCode, type DetectedCode } from './assetCodes.ts';
+import { guessAssetCode, parseAssetCode, type DetectedCode } from './assetCodes.ts';
 
 /** Region of the photo, in fractions (0–1) of its width and height. */
 export interface Box {
@@ -11,6 +11,9 @@ export interface Box {
   angle?: number;
   /** Thickness of the sticker (its short side), as a fraction of the photo height. */
   thickness?: number;
+  /** Text lines only: centre of the line and its length (fraction of the photo width). */
+  center?: { x: number; y: number };
+  length?: number;
 }
 
 export interface ScanResult {
@@ -174,6 +177,176 @@ export function detectLabelBoxes(canvas: HTMLCanvasElement, max = 5): Box[] {
   return kept;
 }
 
+/* ---------- Text-line detection (dark characters on any light background) ---------- */
+
+const TEXT_WORK_WIDTH = 1000;
+
+/**
+ * Finds lines of printed characters, whatever the background (white sticker,
+ * silver laptop lid…) and whatever the tilt. Characters are dark blobs that
+ * stand out from their surroundings; blobs of the same size lined up next to
+ * each other form a text line, whose angle is measured.
+ */
+export function detectTextLines(canvas: HTMLCanvasElement, region: Box | null = null, max = 6): Box[] {
+  const rx = region ? region.x * canvas.width : 0;
+  const ry = region ? region.y * canvas.height : 0;
+  const rw = region ? region.w * canvas.width : canvas.width;
+  const rh = region ? region.h * canvas.height : canvas.height;
+  const k = Math.min(3, TEXT_WORK_WIDTH / Math.max(rw, rh * 0.75));
+  const w = Math.max(1, Math.round(rw * k));
+  const h = Math.max(1, Math.round(rh * k));
+
+  const small = document.createElement('canvas');
+  small.width = w;
+  small.height = h;
+  const sctx = small.getContext('2d', { willReadFrequently: true })!;
+  sctx.drawImage(canvas, rx, ry, rw, rh, 0, 0, w, h);
+  const { data } = sctx.getImageData(0, 0, w, h);
+  const n = w * h;
+  const gray = new Float32Array(n);
+  for (let i = 0; i < n; i++) gray[i] = (data[i * 4] * 299 + data[i * 4 + 1] * 587 + data[i * 4 + 2] * 114) / 1000;
+
+  // Local mean (integral image) → adaptive threshold.
+  const integral = new Float64Array((w + 1) * (h + 1));
+  for (let y = 0; y < h; y++) {
+    let row = 0;
+    for (let x = 0; x < w; x++) {
+      row += gray[y * w + x];
+      integral[(y + 1) * (w + 1) + x + 1] = integral[y * (w + 1) + x + 1] + row;
+    }
+  }
+  const r = 14;
+  const dark = new Uint8Array(n);
+  for (let y = 0; y < h; y++) {
+    const y0 = Math.max(0, y - r), y1 = Math.min(h, y + r + 1);
+    for (let x = 0; x < w; x++) {
+      const x0 = Math.max(0, x - r), x1 = Math.min(w, x + r + 1);
+      const sum = integral[y1 * (w + 1) + x1] - integral[y0 * (w + 1) + x1] - integral[y1 * (w + 1) + x0] + integral[y0 * (w + 1) + x0];
+      const mean = sum / ((x1 - x0) * (y1 - y0));
+      const v = gray[y * w + x];
+      if (v < mean - Math.max(18, mean * 0.16) && mean > 70) dark[y * w + x] = 1;
+    }
+  }
+
+  // Connected dark blobs that have the size and shape of a character.
+  interface Blob { cx: number; cy: number; size: number }
+  const blobs: Blob[] = [];
+  const seen = new Uint8Array(n);
+  const stack = new Int32Array(n);
+  for (let start = 0; start < n; start++) {
+    if (!dark[start] || seen[start]) continue;
+    let top = 0, count = 0;
+    let minX = w, maxX = 0, minY = h, maxY = 0;
+    stack[top++] = start;
+    seen[start] = 1;
+    while (top > 0) {
+      const idx = stack[--top];
+      count++;
+      const x = idx % w;
+      const y = (idx - x) / w;
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          const nx = x + dx, ny = y + dy;
+          if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+          const nb = ny * w + nx;
+          if (dark[nb] && !seen[nb]) {
+            seen[nb] = 1;
+            stack[top++] = nb;
+          }
+        }
+      }
+    }
+    const bw = maxX - minX + 1;
+    const bh = maxY - minY + 1;
+    const size = Math.max(bw, bh);
+    if (size < 7 || size > 90 || count < 10) continue;
+    const fill = count / (bw * bh);
+    if (fill < 0.08 || fill > 0.9) continue;
+    if (Math.min(bw, bh) < size * 0.12 && size > 12) continue; // long thin lines: cables, edges
+    blobs.push({ cx: (minX + maxX) / 2, cy: (minY + maxY) / 2, size });
+  }
+  if (blobs.length > 2500) blobs.length = 2500;
+
+  // Link neighbouring blobs of similar size (union-find).
+  const parent = blobs.map((_, i) => i);
+  const find = (i: number): number => (parent[i] === i ? i : (parent[i] = find(parent[i])));
+  for (let i = 0; i < blobs.length; i++) {
+    for (let j = i + 1; j < blobs.length; j++) {
+      const a = blobs[i], b = blobs[j];
+      const ratio = a.size > b.size ? a.size / b.size : b.size / a.size;
+      if (ratio > 1.6) continue;
+      const d = Math.hypot(a.cx - b.cx, a.cy - b.cy);
+      if (d < 1.9 * Math.max(a.size, b.size)) parent[find(i)] = find(j);
+    }
+  }
+  const groups = new Map<number, Blob[]>();
+  blobs.forEach((b, i) => {
+    const root = find(i);
+    if (!groups.has(root)) groups.set(root, []);
+    groups.get(root)!.push(b);
+  });
+
+  const lines: (Box & { score: number })[] = [];
+  for (const members of groups.values()) {
+    if (members.length < 3 || members.length > 30) continue;
+    const m = members.length;
+    const mx = members.reduce((acc, b) => acc + b.cx, 0) / m;
+    const my = members.reduce((acc, b) => acc + b.cy, 0) / m;
+    let sxx = 0, syy = 0, sxy = 0;
+    for (const b of members) {
+      sxx += (b.cx - mx) ** 2;
+      syy += (b.cy - my) ** 2;
+      sxy += (b.cx - mx) * (b.cy - my);
+    }
+    const theta = 0.5 * Math.atan2(2 * sxy, sxx - syy);
+    const cos = Math.cos(theta), sin = Math.sin(theta);
+    let minU = Infinity, maxU = -Infinity, spread = 0;
+    for (const b of members) {
+      const u = (b.cx - mx) * cos + (b.cy - my) * sin;
+      const v = -(b.cx - mx) * sin + (b.cy - my) * cos;
+      minU = Math.min(minU, u);
+      maxU = Math.max(maxU, u);
+      spread += v * v;
+    }
+    const sizes = members.map((b) => b.size).sort((a, b) => a - b);
+    const charSize = sizes[Math.floor(m / 2)];
+    const straight = Math.sqrt(spread / m) < charSize * 0.35;
+    if (!straight) continue;
+    const length = maxU - minU + charSize;
+    if (length < charSize * 2.5) continue;
+
+    // Box (in photo fractions) around the rotated line.
+    const halfL = length / 2 + charSize, halfH = charSize * 1.1;
+    const cornersX = [-halfL, halfL, halfL, -halfL].map((u, i) => mx + u * cos - [-halfH, -halfH, halfH, halfH][i] * sin);
+    const cornersY = [-halfL, halfL, halfL, -halfL].map((u, i) => my + u * sin + [-halfH, -halfH, halfH, halfH][i] * cos);
+    const toX = (v: number) => (rx + v / k) / canvas.width;
+    const toY = (v: number) => (ry + v / k) / canvas.height;
+    const x0 = Math.max(0, toX(Math.min(...cornersX)));
+    const y0 = Math.max(0, toY(Math.min(...cornersY)));
+    const x1 = Math.min(1, toX(Math.max(...cornersX)));
+    const y1 = Math.min(1, toY(Math.max(...cornersY)));
+    // Labels have 5–12 characters: prefer such lines.
+    const score = (m >= 4 && m <= 14 ? 10 : 0) + Math.min(m, 14);
+    lines.push({
+      x: x0,
+      y: y0,
+      w: x1 - x0,
+      h: y1 - y0,
+      angle: (theta * 180) / Math.PI,
+      thickness: (charSize * 2.4) / k / canvas.height,
+      center: { x: toX(mx), y: toY(my) },
+      length: (length + charSize * 2) / k / canvas.width,
+      score,
+    });
+  }
+  lines.sort((a, b) => b.score - a.score);
+  return lines.slice(0, max).map(({ score: _score, ...box }) => box);
+}
+
 /* ---------- OCR ---------- */
 
 let workerPromise: Promise<Worker> | null = null;
@@ -230,7 +403,15 @@ function prepareRegion(canvas: HTMLCanvasElement, box: Box | null, angle: number
   ctx.drawImage(canvas, sx, sy, sw, sh, -cw / 2, -ch / 2, cw, ch);
   ctx.setTransform(1, 0, 0, 1, 0, 0);
 
-  // Grayscale + contrast stretch (2 % cut-off on both ends)
+  stretchContrast(out);
+  return out;
+}
+
+/** Grayscale + contrast stretch (2 % cut-off on both ends). */
+function stretchContrast(out: HTMLCanvasElement): void {
+  const outW = out.width;
+  const outH = out.height;
+  const ctx = out.getContext('2d', { willReadFrequently: true })!;
   const img = ctx.getImageData(0, 0, outW, outH);
   const d = img.data;
   const gray = new Uint8Array(outW * outH);
@@ -244,64 +425,106 @@ function prepareRegion(canvas: HTMLCanvasElement, box: Box | null, angle: number
     d[i * 4] = d[i * 4 + 1] = d[i * 4 + 2] = v;
   }
   ctx.putImageData(img, 0, 0);
+}
+
+/** Cuts a detected text line out of the photo, straightened (or turned upside down). */
+function prepareLine(canvas: HTMLCanvasElement, line: Box, flip: boolean): HTMLCanvasElement {
+  const thickness = (line.thickness ?? 0.05) * canvas.height;
+  const charSize = thickness / 2.4;
+  const scale = Math.min(6, Math.max(0.4, 42 / charSize));
+  const outW = Math.max(40, Math.round((line.length ?? line.w) * canvas.width * scale));
+  const outH = Math.max(30, Math.round(thickness * 1.25 * scale));
+  const out = document.createElement('canvas');
+  out.width = outW;
+  out.height = outH;
+  const ctx = out.getContext('2d', { willReadFrequently: true })!;
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0, 0, outW, outH);
+  ctx.translate(outW / 2, outH / 2);
+  ctx.rotate((-(line.angle ?? 0) * Math.PI) / 180 + (flip ? Math.PI : 0));
+  ctx.scale(scale, scale);
+  const c = line.center ?? { x: line.x + line.w / 2, y: line.y + line.h / 2 };
+  ctx.translate(-c.x * canvas.width, -c.y * canvas.height);
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(canvas, 0, 0);
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  stretchContrast(out);
   return out;
 }
 
-async function readRegion(
-  worker: Worker,
-  canvas: HTMLCanvasElement,
-  box: Box | null,
-  angle: number,
-): Promise<string> {
-  const region = prepareRegion(canvas, box, angle);
-  await worker.setParameters({
-    tessedit_pageseg_mode: (box ? '6' : '11') as never,
-  });
-  const { data } = await worker.recognize(region);
+async function recognize(worker: Worker, image: HTMLCanvasElement, psm: '6' | '7' | '11'): Promise<string> {
+  await worker.setParameters({ tessedit_pageseg_mode: psm as never });
+  const { data } = await worker.recognize(image);
   return data.text;
 }
 
 /**
- * Reads the asset number from a photo: first on the detected stickers (with
- * a few rotations), then on the whole photo. `region` forces a user-drawn area.
+ * Reads the asset number from a photo:
+ *  1. lines of characters found anywhere (any background, any tilt),
+ *  2. white stickers, at a few rotations,
+ *  3. the whole photo.
+ * `region` limits the search to a user-drawn area.
  */
 export async function scanPhoto(
   canvas: HTMLCanvasElement,
   options: { region?: Box | null; onStep?: (step: string) => void } = {},
 ): Promise<ScanResult> {
   const worker = await getOcrWorker();
-  const boxes = options.region ? [options.region] : detectLabelBoxes(canvas);
+  const region = options.region ?? null;
   const texts: string[] = [];
+  const lineReads: { text: string; box: Box }[] = [];
+  const attempt = async (text: string, box: Box | null): Promise<ScanResult | null> => {
+    texts.push(text);
+    const code = parseAssetCode(text);
+    return code ? { code, box, text } : null;
+  };
 
-  // Each sticker: first straightened by its measured tilt, then a few fixed angles.
+  // 1. Text lines, straightened by their measured angle (then upside down).
+  options.onStep?.('Recherche du numéro…');
+  const lines = detectTextLines(canvas, region);
+  for (const flip of [false, true]) {
+    for (const line of lines) {
+      options.onStep?.('Lecture de l’étiquette…');
+      const crop = prepareLine(canvas, line, flip);
+      for (const psm of ['7', '6'] as const) {
+        const text = await recognize(worker, crop, psm);
+        lineReads.push({ text, box: line });
+        const found = await attempt(text, line);
+        if (found) return found;
+      }
+    }
+  }
+
+  // 2. White stickers (or the drawn area) at a few angles.
+  const boxes = region ? [region] : detectLabelBoxes(canvas);
   const attempts: { box: Box; angle: number }[] = [];
   for (const box of boxes) {
     const tilt = Math.round(-(box.angle ?? 0));
     for (const angle of [tilt, tilt - 4, tilt + 4]) attempts.push({ box, angle });
   }
-  for (const angle of [0, -10, 10, -20, 20]) {
+  const extraAngles = region ? [0, -15, 15, -30, 30, -45, 45, -60, 60, 90, -90] : [0, -10, 10, -20, 20];
+  for (const angle of extraAngles) {
     for (const box of boxes) {
       if (!attempts.some((a) => a.box === box && Math.abs(a.angle - angle) < 3)) attempts.push({ box, angle });
     }
   }
-
-  {
-    for (const { box, angle } of attempts) {
-      options.onStep?.('Lecture de l’étiquette…');
-      const text = await readRegion(worker, canvas, box, angle);
-      texts.push(text);
-      const code = parseAssetCode(text);
-      if (code) return { code, box, text };
-    }
+  for (const { box, angle } of attempts) {
+    const found = await attempt(await recognize(worker, prepareRegion(canvas, box, angle), '6'), box);
+    if (found) return found;
   }
 
-  if (!options.region) {
+  // 3. Whole photo.
+  if (!region) {
     options.onStep?.('Recherche dans toute la photo…');
-    const text = await readRegion(worker, canvas, null, 0);
-    texts.push(text);
-    const code = parseAssetCode(text);
-    if (code) return { code, box: null, text };
+    const found = await attempt(await recognize(worker, prepareRegion(canvas, null, 0), '11'), null);
+    if (found) return found;
   }
 
-  return { code: null, box: boxes[0] ?? null, text: texts.join('\n') };
+  // 4. A line whose prefix was misread but whose number is clear.
+  for (const read of lineReads) {
+    const code = guessAssetCode(read.text);
+    if (code) return { code, box: read.box, text: read.text };
+  }
+
+  return { code: null, box: lines[0] ?? boxes[0] ?? null, text: texts.join('\n') };
 }

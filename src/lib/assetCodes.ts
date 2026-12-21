@@ -16,6 +16,8 @@ const TYPE_BY_MIDDLE_CODE: { pattern: RegExp; type: EquipmentType }[] = [
 export interface DetectedCode {
   assetNumber: string;
   type: EquipmentType | null;
+  /** True when the number was rebuilt from a partial reading: ask the user to check it. */
+  guessed?: boolean;
 }
 
 // OCR often confuses letters and digits in the numeric part.
@@ -69,6 +71,22 @@ export function parseAssetCode(text: string): DetectedCode | null {
     }
   }
 
+  return null;
+}
+
+/**
+ * Last resort on a line that is known to be a label: the prefix was misread
+ * ("-220", "K-220", "J-220"…) but the 3-digit number is clear.
+ */
+export function guessAssetCode(text: string): DetectedCode | null {
+  const clean = text.toUpperCase().replace(/[–—_=~]/g, '-').replace(/[^A-Z0-9-\s]/g, ' ');
+  const screen = clean.match(/(?:E[CG]R|CRN|ECR)[A-Z]?[-\s]*([0-9OQDILTJZSBGU]{3})(?![0-9])/);
+  if (screen) {
+    const digits = fixDigits(screen[1]);
+    if (/^\d{3}$/.test(digits)) return { assetNumber: `KPI-ECRN-${digits}`, type: 'ECRAN', guessed: true };
+  }
+  const pc = clean.match(/(?:^|[\s-])([A-Z]{0,2})-+([0-9]{3})(?![0-9])/);
+  if (pc) return { assetNumber: `KM-${pc[2]}`, type: 'PC', guessed: true };
   return null;
 }
 

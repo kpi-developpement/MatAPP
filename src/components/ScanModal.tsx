@@ -62,6 +62,7 @@ export function ScanModal({ equipment, defaultFloor, onClose, onSave }: ScanModa
   const [detectedBox, setDetectedBox] = useState<Box | null>(null);
   const [drawBox, setDrawBox] = useState<Box | null>(null);
   const [autoDetected, setAutoDetected] = useState(false);
+  const [guessed, setGuessed] = useState(false);
   const [lastSaved, setLastSaved] = useState<string | null>(null);
 
   const [assetNumber, setAssetNumber] = useState('');
@@ -106,6 +107,7 @@ export function ScanModal({ equipment, defaultFloor, onClose, onSave }: ScanModa
       setDetectedBox(result.box);
       if (result.code) {
         setAutoDetected(true);
+        setGuessed(Boolean(result.code.guessed));
         setAssetNumber(result.code.assetNumber);
         if (result.code.type) setType(result.code.type);
       } else if (!region) {
@@ -308,7 +310,7 @@ export function ScanModal({ equipment, defaultFloor, onClose, onSave }: ScanModa
               <img src={photoUrl} alt="Photo du matériel" className="w-full max-h-[46vh] object-contain" draggable={false} />
               {detectedBox && !drawBox && phase === 'result' && (
                 <div
-                  className={`absolute rounded-md ring-2 ${autoDetected ? 'ring-emerald-400 bg-emerald-400/10' : 'ring-amber-400 bg-amber-400/10'}`}
+                  className={`absolute rounded-md ring-2 ${autoDetected && !guessed ? 'ring-emerald-400 bg-emerald-400/10' : 'ring-amber-400 bg-amber-400/10'}`}
                   style={boxStyle(detectedBox)}
                   aria-hidden="true"
                 />
@@ -348,7 +350,11 @@ export function ScanModal({ equipment, defaultFloor, onClose, onSave }: ScanModa
               <label htmlFor="scan-asset-number" className="field-label flex items-center justify-between gap-2">
                 <span>Numéro d’inventaire *</span>
                 {phase === 'result' &&
-                  (autoDetected ? (
+                  (autoDetected && guessed ? (
+                    <span className="badge bg-amber-50 text-amber-700 ring-amber-600/25">
+                      <TriangleAlert className="w-3 h-3" aria-hidden="true" /> À vérifier
+                    </span>
+                  ) : autoDetected ? (
                     <span className="badge bg-emerald-50 text-emerald-700 ring-emerald-600/20">
                       <ScanLine className="w-3 h-3" aria-hidden="true" /> Détecté
                     </span>

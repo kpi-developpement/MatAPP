@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseAssetCode, typeFromAssetNumber } from './assetCodes.ts';
+import { guessAssetCode, parseAssetCode, typeFromAssetNumber } from './assetCodes.ts';
 
 test('reads PC labels, including common OCR slips', () => {
   assert.deepEqual(parseAssetCode('KM-145'), { assetNumber: 'KM-145', type: 'PC' });
@@ -23,4 +23,12 @@ test('guesses the type of a typed asset number', () => {
   assert.equal(typeFromAssetNumber('KM-012'), 'PC');
   assert.equal(typeFromAssetNumber('KPI-ECRN-100'), 'ECRAN');
   assert.equal(typeFromAssetNumber('ABC'), null);
+});
+
+test('rebuilds a label whose prefix was misread', () => {
+  assert.deepEqual(guessAssetCode('-220'), { assetNumber: 'KM-220', type: 'PC', guessed: true });
+  assert.deepEqual(guessAssetCode('K-220'), { assetNumber: 'KM-220', type: 'PC', guessed: true });
+  assert.deepEqual(guessAssetCode('XP1-ECRK 2Z7'), { assetNumber: 'KPI-ECRN-227', type: 'ECRAN', guessed: true });
+  assert.equal(guessAssetCode('022-W'), null);
+  assert.equal(guessAssetCode('2024'), null);
 });
