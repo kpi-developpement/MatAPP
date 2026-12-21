@@ -6,8 +6,8 @@ services:
       POSTGRES_USER: ${SQL_USER:-postgres}
       POSTGRES_PASSWORD: ${SQL_PASSWORD:-password}
       POSTGRES_DB: ${SQL_DB_NAME:-matapp_db}
-    ports:
-      - "5436:5432"
+    # Pas de port publie sur l'hote : l'app joint la base via le reseau Docker
+    # (matapp-db:5432). Acces manuel : docker exec -it matapp-db psql -U postgres -d matapp_db
     volumes:
       - matapp_pgdata:/var/lib/postgresql/data
     healthcheck:
